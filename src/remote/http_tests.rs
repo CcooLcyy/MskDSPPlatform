@@ -531,7 +531,7 @@ async fn batch_regions_check_permissions_and_commit_all_devices_together() {
     let (app, cookie) = admin_app(store.clone(), accounts).await;
     let path = "/api/v1/device-regions";
     let assigned = json!({"province":"浙江省","city":"杭州市","district":"余杭区"});
-    let new_region = json!({"province":"广东省","city":"东莞市","district":null});
+    let new_region = json!({"province":"浙江省","city":"杭州市","district":null});
     assert_eq!(
         call(&app, "GET", path, "", "", json!(null)).await.status(),
         StatusCode::UNAUTHORIZED
@@ -553,7 +553,8 @@ async fn batch_regions_check_permissions_and_commit_all_devices_together() {
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(json_body(response).await["region"], region);
     }
-    let new_values = json!({"device_ids":["first","second"],"region":new_region});
+    let new_values =
+        json!({"device_ids":["first","second"],"region":{"province":"浙江省","city":"杭州市"}});
     assert_eq!(
         call(&app, "PUT", path, &cookie, "", new_values.clone())
             .await
@@ -574,7 +575,7 @@ async fn batch_regions_check_permissions_and_commit_all_devices_together() {
             StatusCode::BAD_REQUEST,
         ),
         (
-            json!({"device_ids":["first"],"region":{"province":"浙江省","city":"杭州市","district":null}}),
+            json!({"device_ids":["first"],"region":{"province":"浙江省","city":"杭州市","district":"南山区"}}),
             StatusCode::BAD_REQUEST,
         ),
         (

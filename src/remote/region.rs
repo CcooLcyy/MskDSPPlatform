@@ -14,7 +14,6 @@ static DEVICE_REGIONS: LazyLock<RegionCatalog> = LazyLock::new(|| {
 pub struct DeviceRegion {
     pub province: String,
     pub city: String,
-    #[serde(deserialize_with = "Option::deserialize")]
     pub district: Option<String>,
 }
 
@@ -37,7 +36,7 @@ pub(super) fn validate_region(region: &DeviceRegion) -> Result<(), StoreError> {
         .and_then(|cities| cities.get(&region.city));
     let valid = districts.is_some_and(|districts| match &region.district {
         Some(district) => districts.contains(district),
-        None => districts.is_empty(),
+        None => true,
     });
     if valid {
         Ok(())

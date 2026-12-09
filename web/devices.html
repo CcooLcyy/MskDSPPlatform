@@ -186,7 +186,7 @@ body:has(dialog[open]) { overflow: hidden; }
       <div class="region-pickers">
         <select id="create-province" aria-label="省级地区"></select>
         <select id="create-city" aria-label="市级地区"></select>
-        <select id="create-district" aria-label="区县"></select>
+        <select id="create-district" aria-label="区县（选填）"></select>
       </div>
       <p id="create-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
     </fieldset>
@@ -203,7 +203,7 @@ body:has(dialog[open]) { overflow: hidden; }
       <div class="region-pickers">
         <select id="batch-province" aria-label="省级地区"></select>
         <select id="batch-city" aria-label="市级地区"></select>
-        <select id="batch-district" aria-label="区县"></select>
+        <select id="batch-district" aria-label="区县（选填）"></select>
       </div>
       <p id="batch-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
     </fieldset>
@@ -229,7 +229,7 @@ body:has(dialog[open]) { overflow: hidden; }
       <div class="region-pickers">
         <select id="edit-province" aria-label="省级地区"></select>
         <select id="edit-city" aria-label="市级地区"></select>
-        <select id="edit-district" aria-label="区县"></select>
+        <select id="edit-district" aria-label="区县（选填）"></select>
       </div>
       <p id="edit-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
     </fieldset>
@@ -280,7 +280,7 @@ function regionPicker(prefix){
   const province=$(`${prefix}-province`),city=$(`${prefix}-city`),district=$(`${prefix}-district`);
   function updateDistrict(value=''){
     const districts=regionCatalog?.[province.value]?.[city.value]??[];
-    const placeholder=regionCatalog&&city.value&&!districts.length?'无下级区县':'选择区县';
+    const placeholder=regionCatalog&&city.value&&!districts.length?'无下级区县':'区县（选填）';
     setRegionOptions(district,[['',placeholder],...regionChoices(districts,value)],value);
     district.disabled=!regionCatalog||!districts.length;
   }
@@ -310,8 +310,8 @@ function regionPicker(prefix){
     value,
     read(){
       const region=value();
-      if(region&&(!region.city||(regionCatalog?.[region.province]?.[region.city]?.length&&!region.district))){
-        throw new Error('请选择完整的省、市、区县。无下级区县的城市选到市即可。');
+      if(region&&!region.city){
+        throw new Error('请选择市级地区。');
       }
       return region;
     },
