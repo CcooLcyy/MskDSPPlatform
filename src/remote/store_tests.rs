@@ -12,6 +12,7 @@ async fn vertical_security_store_permissions_follow_ssh_only() {
             NewDevice {
                 device_id: "field".into(),
                 display_name: "现场".into(),
+                region: None,
             },
             vec![],
         )
@@ -61,6 +62,7 @@ async fn device_and_initial_grants_are_atomic() {
     let input = || NewDevice {
         device_id: "new-device".into(),
         display_name: "新设备".into(),
+        region: Some(guangdong_region()),
     };
     let grants = || {
         vec![
@@ -85,10 +87,18 @@ async fn device_and_initial_grants_are_atomic() {
         .query_row("SELECT count(*) FROM grants", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 0);
+    let region_count: i64 = db
+        .query_row("SELECT count(*) FROM device_regions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(region_count, 0);
     db.execute_batch("DROP TRIGGER reject_grant;").unwrap();
     store.create(input(), grants()).await.unwrap();
     drop(store);
     let reopened = DeviceStore::open(path).await.unwrap();
+    assert_eq!(
+        reopened.get("new-device").await.unwrap().region,
+        Some(guangdong_region())
+    );
     assert_eq!(reopened.grants("new-device").await.unwrap().len(), 2);
     for account in ["allowed", "rejected"] {
         reopened
@@ -133,6 +143,7 @@ async fn generated_device_ids_are_independent_and_persist() {
             DeviceUpdate {
                 display_name: "更名后的网关".into(),
                 enabled: true,
+                region: RegionUpdate::Keep,
             },
         )
         .await
@@ -188,6 +199,7 @@ async fn credentials_grants_persist_and_rotate() {
             NewDevice {
                 device_id: "field-01".into(),
                 display_name: "现场一".into(),
+                region: None,
             },
             vec![],
         )
@@ -240,6 +252,7 @@ async fn credentials_grants_persist_and_rotate() {
             DeviceUpdate {
                 display_name: "现场一".into(),
                 enabled: false,
+                region: RegionUpdate::Keep,
             },
         )
         .await
@@ -282,6 +295,7 @@ async fn token_is_hashed_and_invalid_grants_preserve_previous_values() {
             NewDevice {
                 device_id: "device".into(),
                 display_name: "现场".into(),
+                region: None,
             },
             vec![],
         )
@@ -341,6 +355,7 @@ async fn legacy_grants_require_explicit_confirmation_and_survive_reopen() {
          PRAGMA user_version=1;"
     ).unwrap();
     let store = DeviceStore::open(path.clone()).await.unwrap();
+    assert!(store.get("legacy").await.unwrap().region.is_none());
     assert!(store.grants("legacy").await.unwrap().is_empty());
     assert!(store.for_account("operator").await.unwrap().is_empty());
     for service in ["ModuleManager", "ssh"] {
@@ -425,6 +440,7 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
             NewDevice {
                 device_id: "device".into(),
                 display_name: "原设备".into(),
+                region: None,
             },
             vec![old.clone()],
         )
@@ -433,6 +449,7 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
     let changed = || DeviceUpdate {
         display_name: "新设备".into(),
         enabled: false,
+        region: RegionUpdate::Set(Some(guangdong_region())),
     };
     let replacement = || {
         vec![
@@ -452,6 +469,7 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
         let device = store.get("device").await.unwrap();
         assert_eq!(device.display_name, "原设备");
         assert!(device.enabled);
+        assert!(device.region.is_none());
         assert_eq!(
             serde_json::json!(store.grants("device").await.unwrap()),
             serde_json::json!([old.clone()])
@@ -470,7 +488,8 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
                 "device",
                 DeviceUpdate {
                     display_name: " ".into(),
-                    enabled: false
+                    enabled: false,
+                    region: RegionUpdate::Keep,
                 },
                 Some(vec![])
             )
@@ -506,6 +525,7 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
             DeviceUpdate {
                 display_name: "旧接口".into(),
                 enabled: true,
+                region: RegionUpdate::Keep,
             },
         )
         .await
@@ -514,9 +534,57 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
         serde_json::json!(reopened.grants("device").await.unwrap()),
         serde_json::json!(replacement())
     );
+    assert_eq!(
+        reopened.get("device").await.unwrap().region,
+        Some(guangdong_region())
+    );
     reopened
         .update_with_grants("device", changed(), Some(vec![]))
         .await
         .unwrap();
     assert!(reopened.grants("device").await.unwrap().is_empty());
+}
+
+fn guangdong_region() -> DeviceRegion {
+    DeviceRegion {
+        province: "广东省".into(),
+        city: "东莞市".into(),
+        district: None,
+    }
+}
+
+#[tokio::test]
+async fn version_two_region_extension_preserves_data_and_allows_legacy_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("devices.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE devices(id TEXT PRIMARY KEY NOT NULL,display_name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),token_hash TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);
+         CREATE TABLE grants(device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,account_id TEXT NOT NULL,allow_grpc INTEGER NOT NULL CHECK(allow_grpc IN (0,1)),allow_ssh INTEGER NOT NULL CHECK(allow_ssh IN (0,1)),confirmed INTEGER NOT NULL CHECK(confirmed IN (0,1)),PRIMARY KEY(device_id,account_id));
+         INSERT INTO devices VALUES('legacy','历史设备',1,'historical-token-hash',1);
+         INSERT INTO grants VALUES('legacy','operator',1,0,1);
+         PRAGMA user_version=2;",
+    )
+    .unwrap();
+    let store = DeviceStore::open(path).await.unwrap();
+    assert!(store.get("legacy").await.unwrap().region.is_none());
+    assert_eq!(store.grants("legacy").await.unwrap().len(), 1);
+    store
+        .set_regions(vec!["legacy".into()], Some(guangdong_region()))
+        .await
+        .unwrap();
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         DELETE FROM devices WHERE id='legacy';
+         INSERT INTO devices VALUES('legacy','重新创建设备',1,'another-token-hash',2);",
+    )
+    .unwrap();
+    let device = store.get("legacy").await.unwrap();
+    assert_eq!(device.display_name, "重新创建设备");
+    assert!(device.region.is_none());
+    assert!(store.grants("legacy").await.unwrap().is_empty());
 }

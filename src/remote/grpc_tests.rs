@@ -142,6 +142,7 @@ impl Fixture {
                 NewDevice {
                     device_id: "field".into(),
                     display_name: "现场".into(),
+                    region: None,
                 },
                 vec![],
             )
@@ -383,6 +384,7 @@ async fn device_listing_offline_and_service_permissions() {
             NewDevice {
                 device_id: "unassigned".into(),
                 display_name: "其他账号的设备".into(),
+                region: None,
             },
             vec![],
         )
@@ -525,6 +527,7 @@ async fn admin_role_sees_all_enabled_devices_and_opens_services_without_grants()
                 NewDevice {
                     device_id: id.into(),
                     display_name: id.into(),
+                    region: None,
                 },
                 vec![],
             )
@@ -537,6 +540,7 @@ async fn admin_role_sees_all_enabled_devices_and_opens_services_without_grants()
             DeviceUpdate {
                 display_name: "停用设备".into(),
                 enabled: false,
+                region: RegionUpdate::Keep,
             },
         )
         .await
@@ -915,6 +919,7 @@ async fn revocation_and_cancellation_release_sessions() {
             DeviceUpdate {
                 display_name: "现场".into(),
                 enabled: false,
+                region: RegionUpdate::Keep,
             },
         )
         .await

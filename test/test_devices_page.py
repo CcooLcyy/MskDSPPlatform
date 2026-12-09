@@ -10,7 +10,7 @@ PAGE = Path(__file__).resolve().parents[1] / "web" / "devices.html"
 
 
 class DevicePageTests(unittest.TestCase):
-    def run_scenario(self, scenario):
+    def run_scenario(self, scenario, *, region_catalog_fails=False):
         page = PAGE.read_text(encoding="utf-8")
         script = re.search(r'<script type="module">([\s\S]*?)</script>', page).group(1)
         node = shutil.which("node")
@@ -22,14 +22,14 @@ const elements = new Map(), windowEvents = {}, calls = [], copied = [];
 let fallbackWorks = true, fallbackCalls = 0, failReload = false, failCreate = false;
 let holdCreate = false, finishCreate = null;
 let failDeviceUpdate = false, holdDeviceUpdate = false, finishDeviceUpdate = null;
-let failGrants = false;
+let failGrants = false, failRegionCatalog = REGION_CATALOG_FAILS, failBatch = false;
 let active = null, chosen = null;
 class Element {
   constructor(id = '', tagName = '') {
     this.id = id; this.tagName = tagName; this.value = ''; this.type = '';
     this.textContent = ''; this.hidden = true; this.disabled = false;
     this.className = ''; this.open = false; this.scrolls = [];
-    this.children = []; this.listeners = {}; this.style = {}; this.dataset = {};
+    this.children = []; this.listeners = {}; this.style = {}; this.dataset = {}; this.attributes = {};
   }
   set innerHTML(value) { throw Error('禁止将动态字段写入 HTML'); }
   addEventListener(type, handler) { this.listeners[type] = handler; }
@@ -42,7 +42,7 @@ class Element {
   focus() { active = this; }
   select() { chosen = this; }
   setSelectionRange() { chosen = this; }
-  setAttribute() {}
+  setAttribute(name, value) { this.attributes[name] = value; }
   querySelectorAll(selector) { return descendants(this).filter(child => child.tagName === selector); }
   querySelector(selector) {
     const name = /^\[name=([^\]]+)\]$/.exec(selector)?.[1];
@@ -58,6 +58,8 @@ for (const match of PAGE.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bid="([^"]+)"/g)) el
 element('device-status').value = 'all';
 const descendants = root => (root.children || []).flatMap(child => [child, ...descendants(child)]);
 const rowButton = (index, name) => descendants(element('devices').children[index]).find(child => child.className?.split(' ').includes(name));
+const rowName = index => rowButton(index, 'device-name').textContent;
+const regionButton = path => descendants(element('region-tree')).find(node => node.attributes['aria-label'] === path);
 const document = {
   getElementById: id => { assert.ok(elements.has(id), `页面缺少 ${id}`); return element(id); },
   createElement: tag => new Element('', tag),
@@ -75,16 +77,28 @@ const document = {
 const navigator = {clipboard: {writeText: async value => {copied.push(value);}}};
 let records = [], accountRecords = [], grantRecords = [];
 const created = {device_id: 'device-1234567890abcdef1234567890abcdef', display_name: '一号网关<img onerror=alert(1)>', token: 'first-token', enabled: true};
+const regionCatalog = {'广东省': {'深圳市': ['南山区', '福田区'], '东莞市': []}, '浙江省': {'杭州市': ['余杭区']}};
 const response = (body, status = 200) => ({ok: status < 400, status, json: async () => body});
 const fetch = async (url, options) => {
   calls.push({url, options});
   if (url === '/api/v1/auth/me') return response({username: 'admin', role: 'admin'});
   if (url === '/api/v1/accounts') return response(accountRecords.map(account => ({...account})));
+  if (url === '/api/v1/device-regions' && options.method === 'GET') {
+    return failRegionCatalog ? response({error: '地区目录加载失败'}, 503) : response(regionCatalog);
+  }
+  if (url === '/api/v1/device-regions' && options.method === 'PUT') {
+    if (failBatch) return response({error: '批量保存失败'}, 503);
+    const {device_ids, region} = JSON.parse(options.body);
+    records = records.map(record => device_ids.includes(record.device_id) ? {...record, region} : record);
+    return response(null, 204);
+  }
   if (url === '/api/v1/devices' && options.method === 'POST') {
     if (holdCreate) await new Promise(resolve => {finishCreate = resolve;});
     if (failCreate) return response({error: '设备名称已存在'}, 409);
-    records = [{...created}]; delete records[0].token;
-    return response(created, 201);
+    const settings = JSON.parse(options.body);
+    const device = {...created, ...settings};
+    records = [{...device}]; delete records[0].token;
+    return response(device, 201);
   }
   if (url === '/api/v1/devices') return failReload ? response({error: '刷新失败'}, 503) : response(records);
   if (url.endsWith('/grants')) {
@@ -121,6 +135,8 @@ async function settle() {
 }
 async function click(id) {element(id).listeners.click({target: element(id)}); await settle();}
 async function clickRow(index, name) {const button = rowButton(index, name); assert.ok(button); button.listeners.click({target: button}); await settle();}
+function change(id, value) {const field = element(id); field.value = value; field.listeners.change?.({target: field});}
+function checkRow(index) {const field = rowButton(index, 'select-device'); field.checked = true; field.listeners.change({target: field});}
 function escapeDialog(id = 'create-dialog') {
   const event = {defaultPrevented: false, preventDefault() {this.defaultPrevented = true;}};
   element(id).listeners.cancel(event);
@@ -139,6 +155,7 @@ async function assertCleared() {
 }
 '''
         source = "const PAGE=" + json.dumps(page) + ";const SOURCE=" + json.dumps(script) + ";\n"
+        source += f"const REGION_CATALOG_FAILS={json.dumps(region_catalog_fails)};\n"
         source += harness + "\n(async () => {await settle();\n" + scenario
         source += "\n})().catch(error => {console.error(error); process.exitCode = 1;});"
         result = subprocess.run([node], input=source, capture_output=True, text=True, encoding="utf-8", timeout=15)
@@ -235,15 +252,15 @@ await click('refresh'); const requestCount = calls.length;
 assert.equal(element('devices').children.length, 3);
 assert.equal(element('device-total').textContent, '3 台 · 1 台在线');
 element('device-search').value = '研发'; element('device-search').listeners.input();
-assert.equal(element('devices').children[0].children[0].textContent, '研发网关');
+assert.equal(rowName(0), '研发网关');
 assert.equal(element('device-count').textContent, '显示 1 / 3 台设备');
 element('device-search').value = ' DEVICE-BETA '; element('device-search').listeners.input();
-assert.equal(element('devices').children[0].children[0].textContent, '现场网关');
+assert.equal(rowName(0), '现场网关');
 element('device-search').value = '';
 for (const [state, name] of [['online', '研发网关'], ['offline', '现场网关'], ['disabled', '禁用网关']]) {
   element('device-status').value = state; element('device-status').listeners.change();
   assert.equal(element('devices').children.length, 1);
-  assert.equal(element('devices').children[0].children[0].textContent, name);
+  assert.equal(rowName(0), name);
 }
 element('device-search').value = '没有这个设备'; element('device-search').listeners.input();
 assert.equal(element('devices').children.length, 0);
@@ -253,12 +270,110 @@ assert.equal(element('device-count').textContent, '显示 0 / 3 台设备');
 assert.equal(calls.length, requestCount);
 ''')
 
+    def test_region_picker_resets_children_and_creates_device_without_district(self):
+        self.run_scenario(r'''
+await click('open-create');
+element('create-name').value = created.display_name;
+change('create-province', '广东省');
+change('create-city', '深圳市');
+const form = element('create-form');
+const submit = () => form.listeners.submit({target: form, preventDefault() {}});
+submit(); await settle();
+assert.match(element('create-error').textContent, /请选择完整/);
+assert.equal(calls.filter(call => call.options.method === 'POST').length, 0);
+change('create-district', '南山区');
+change('create-province', '浙江省');
+assert.equal(element('create-city').value, '');
+assert.equal(element('create-district').value, '');
+change('create-province', '广东省');
+change('create-city', '深圳市');
+change('create-district', '福田区');
+change('create-city', '东莞市');
+assert.equal(element('create-district').value, '');
+assert.equal(element('create-district').disabled, true);
+failReload = true; submit(); await settle();
+const request = calls.find(call => call.url === '/api/v1/devices' && call.options.method === 'POST');
+assert.deepEqual(JSON.parse(request.options.body).region, {province: '广东省', city: '东莞市', district: null});
+assert.ok(regionButton('广东省 / 东莞市'));
+assert.equal(element('credential').value, created.token);
+assert.equal(element('settings-fields').hidden, true);
+assert.match(element('editor-message').textContent, /刷新失败/);
+''')
+
+    def test_batch_regions_exclude_hidden_checks_and_remove_empty_branches(self):
+        self.run_scenario(r'''
+records = [
+  {device_id: 'offline', display_name: '南山网关', enabled: true, online: false, region: {province: '广东省', city: '深圳市', district: '南山区'}},
+  {device_id: 'online', display_name: '福田网关', enabled: true, online: true, region: {province: '广东省', city: '深圳市', district: '福田区'}},
+  {device_id: 'unassigned', display_name: '未归类网关', enabled: true, online: true},
+];
+await click('refresh');
+const province = regionButton('广东省');
+assert.equal(regionButton('浙江省'), undefined);
+province.listeners.click();
+assert.deepEqual([rowName(0), rowName(1)], ['南山网关', '福田网关']);
+checkRow(0); checkRow(1);
+change('device-status', 'online');
+element('device-search').value = '福田'; element('device-search').listeners.input();
+assert.equal(element('open-batch').textContent, '批量归类（1）');
+assert.equal(regionButton('广东省 / 深圳市 / 南山区').textContent, '南山区');
+regionButton('广东省 / 深圳市 / 福田区').listeners.click();
+assert.equal(rowName(0), '福田网关');
+await click('open-batch');
+const unassigned = element('batch-province').children.find(option => option.textContent === '未归类');
+change('batch-province', unassigned.value);
+const form = element('batch-form');
+const submit = () => form.listeners.submit({target: form, preventDefault() {}});
+failBatch = true; submit(); await settle();
+assert.equal(element('batch-dialog').open, true);
+assert.equal(element('batch-error').textContent, '批量保存失败');
+assert.equal(element('batch-province').value, unassigned.value);
+assert.ok(regionButton('广东省 / 深圳市 / 福田区'));
+failBatch = false; submit(); await settle();
+const request = calls.filter(call => call.url === '/api/v1/device-regions' && call.options.method === 'PUT').at(-1);
+assert.deepEqual(JSON.parse(request.options.body), {device_ids: ['online'], region: null});
+assert.equal(regionButton('广东省 / 深圳市 / 福田区'), undefined);
+assert.equal(element('current-region').textContent, '广东省 / 深圳市');
+assert.equal(element('open-batch').hidden, true);
+assert.equal(records[0].region.district, '南山区');
+assert.equal(records[1].region, null);
+await click('region-unassigned');
+assert.equal(rowName(0), '福田网关');
+''')
+
+    def test_edit_keeps_saved_region_when_catalog_is_unavailable_or_missing_path(self):
+        self.run_scenario(r'''
+const oldRegion = {province: '广东省', city: '深圳市', district: '旧区名'};
+records = [{device_id: created.device_id, display_name: created.display_name, enabled: true, region: oldRegion}];
+await click('refresh');
+assert.ok(regionButton('广东省 / 深圳市 / 旧区名'));
+await clickRow(0, 'manage-device');
+assert.equal(element('edit-district').value, '旧区名');
+assert.equal(element('edit-province').disabled, true);
+element('display-name').value = '保存设备名称';
+await save();
+assert.deepEqual(JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body), {display_name: '保存设备名称', enabled: true, grants: []});
+assert.deepEqual(records[0].region, oldRegion);
+await click('close-editor'); failRegionCatalog = false; await click('refresh');
+regionButton('广东省 / 深圳市 / 旧区名').listeners.click();
+await clickRow(0, 'manage-device');
+assert.equal(element('edit-province').disabled, false);
+assert.equal(element('edit-district').value, '旧区名');
+await save();
+assert.equal('region' in JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body), false);
+const unassigned = element('edit-province').children.find(option => option.textContent === '未归类');
+change('edit-province', unassigned.value); await save();
+assert.equal(JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body).region, null);
+assert.equal(element('current-region').textContent, '全部设备');
+assert.equal(rowButton(0, 'device-region').textContent, '未归类');
+''', region_catalog_fails=True)
+
     # 表格 ID 可缩略，但复制必须使用完整值且保留当前一次性凭据。
     def test_table_id_copy_does_not_select_or_clear_token(self):
         self.run_scenario(r'''
 await create();
 const row = element('devices').children[0];
-assert.equal(row.children[0].textContent, created.display_name, '表格设备名称');
+assert.equal(rowName(0), created.display_name, '表格设备名称');
 const code = descendants(row).find(child => child.tagName === 'code');
 assert.notEqual(code.textContent, created.device_id);
 assert.equal(code.title, created.device_id);

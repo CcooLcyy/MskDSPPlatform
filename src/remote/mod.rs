@@ -10,5 +10,6 @@ pub mod http;
 #[cfg(test)]
 mod store_tests;
 
+mod region;
 mod relay;
 mod response;

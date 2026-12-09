@@ -1,5 +1,7 @@
 //! 设备身份及账号授权持久化；高熵设备令牌仅保存 SHA256 摘要。
-use rusqlite::{Connection, OptionalExtension, params};
+use super::region::validate_region;
+pub use super::region::{DeviceRegion, RegionUpdate};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,6 +31,7 @@ pub struct DeviceRecord {
     pub display_name: String,
     pub enabled: bool,
     pub created_at: i64,
+    pub region: Option<DeviceRegion>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,12 +39,15 @@ pub struct NewDevice {
     #[serde(default = "new_device_id")]
     pub device_id: String,
     pub display_name: String,
+    pub region: Option<DeviceRegion>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceUpdate {
     pub display_name: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub region: RegionUpdate,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,22 +100,49 @@ fn new_device_id() -> String {
     format!("device-{}", Uuid::new_v4().simple())
 }
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
+    let region = match r.get::<_, Option<String>>(4)? {
+        Some(province) => Some(DeviceRegion {
+            province,
+            city: r.get(5)?,
+            district: r.get(6)?,
+        }),
+        None => None,
+    };
     Ok(DeviceRecord {
         device_id: r.get(0)?,
         display_name: r.get(1)?,
         enabled: r.get(2)?,
         created_at: r.get(3)?,
+        region,
     })
 }
 fn get(db: &Connection, id: &str) -> Result<DeviceRecord, StoreError> {
     db.query_row(
-        "SELECT id,display_name,enabled,created_at FROM devices WHERE id=?1",
+        "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
+         FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id WHERE d.id=?1",
         [id],
         row,
     )
     .optional()
     .map_err(storage)?
     .ok_or(StoreError::NotFound)
+}
+fn write_region(
+    db: &Connection,
+    id: &str,
+    region: Option<&DeviceRegion>,
+) -> Result<(), StoreError> {
+    match region {
+        Some(region) => db.execute(
+            "INSERT INTO device_regions(device_id,province,city,district) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(device_id) DO UPDATE
+             SET province=excluded.province,city=excluded.city,district=excluded.district",
+            params![id, region.province, region.city, region.district],
+        ),
+        None => db.execute("DELETE FROM device_regions WHERE device_id=?1", [id]),
+    }
+    .map_err(storage)?;
+    Ok(())
 }
 fn validate_grants(grants: &[Grant]) -> Result<(), StoreError> {
     let mut ids = HashSet::new();
@@ -144,12 +177,15 @@ impl DeviceStore {
             if check != "ok" {
                 return Err(StoreError::Storage);
             }
-            let version: i64 = db
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let version: i64 = tx
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .map_err(storage)?;
-            match version {
+            let pending_grant_count = match version {
                 0 => {
-                    let count: i64 = db
+                    let count: i64 = tx
                         .query_row(
                             "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
                             [],
@@ -159,17 +195,15 @@ impl DeviceStore {
                     if count != 0 {
                         return Err(StoreError::Storage);
                     }
-                    let tx = db.transaction().map_err(storage)?;
                     tx.execute_batch(
                         "CREATE TABLE devices(id TEXT PRIMARY KEY NOT NULL,display_name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),token_hash TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);
                          CREATE TABLE grants(device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,account_id TEXT NOT NULL,allow_grpc INTEGER NOT NULL CHECK(allow_grpc IN (0,1)),allow_ssh INTEGER NOT NULL CHECK(allow_ssh IN (0,1)),confirmed INTEGER NOT NULL CHECK(confirmed IN (0,1)),PRIMARY KEY(device_id,account_id));
                          PRAGMA user_version=2;",
                     )
                     .map_err(storage)?;
-                    tx.commit().map_err(storage)?;
+                    None
                 }
                 1 => {
-                    let tx = db.transaction().map_err(storage)?;
                     // 先校验旧表，失败时事务回滚，不能留下部分升级。
                     tx.prepare("SELECT id,display_name,enabled,token_hash,created_at FROM devices LIMIT 0").map_err(storage)?;
                     tx.prepare("SELECT device_id,account_id,allow_grpc,allow_ssh FROM grants LIMIT 0").map_err(storage)?;
@@ -182,14 +216,29 @@ impl DeviceStore {
                          PRAGMA user_version=2;",
                     )
                     .map_err(storage)?;
-                    tx.commit().map_err(storage)?;
-                    tracing::warn!(pending_grant_count=pending,"设备授权已升级，历史授权已保留待管理员重新确认");
+                    Some(pending)
                 }
-                2 => {}
+                2 => None,
                 _ => return Err(StoreError::Storage),
+            };
+            tx.prepare("SELECT id,display_name,enabled,token_hash,created_at FROM devices LIMIT 0").map_err(storage)?;
+            tx.prepare("SELECT device_id,account_id,allow_grpc,allow_ssh,confirmed FROM grants LIMIT 0").map_err(storage)?;
+            // 地区是独立扩展表，旧版本程序回滚后仍可读写版本二数据库。
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS device_regions(
+                    device_id TEXT PRIMARY KEY NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                    province TEXT NOT NULL,
+                    city TEXT NOT NULL,
+                    district TEXT
+                );",
+            )
+            .map_err(storage)?;
+            tx.prepare("SELECT device_id,province,city,district FROM device_regions LIMIT 0")
+                .map_err(storage)?;
+            tx.commit().map_err(storage)?;
+            if let Some(pending) = pending_grant_count {
+                tracing::warn!(pending_grant_count=pending,"设备授权已升级，历史授权已保留待管理员重新确认");
             }
-            db.prepare("SELECT id,display_name,enabled,token_hash,created_at FROM devices LIMIT 0").map_err(storage)?;
-            db.prepare("SELECT device_id,account_id,allow_grpc,allow_ssh,confirmed FROM grants LIMIT 0").map_err(storage)?;
             db.pragma_update(None, "foreign_keys", "ON").map_err(storage)?;
             db.pragma_update(None, "journal_mode", "WAL").map_err(storage)?;
             Ok(Self(Arc::new(Mutex::new(db))))
@@ -220,6 +269,9 @@ impl DeviceStore {
                 "设备标识只允许 1～128 位字母、数字、点、横线或下划线".into(),
             ));
         }
+        if let Some(region) = &input.region {
+            validate_region(region)?;
+        }
         let display = name(&input.display_name)?;
         let token = token();
         let hashed = digest(&token);
@@ -227,6 +279,9 @@ impl DeviceStore {
             let count:i64=tx.query_row("SELECT count(*) FROM devices",[],|r|r.get(0)).map_err(storage)?;if count>=10_000{return Err(StoreError::Invalid("设备数量已达到上限".into()))}
             if get(&tx,&input.device_id).is_ok(){return Err(StoreError::Conflict)}
             tx.execute("INSERT INTO devices(id,display_name,enabled,token_hash,created_at)VALUES(?1,?2,1,?3,?4)",params![input.device_id,display,hashed,chrono::Utc::now().timestamp_millis()]).map_err(storage)?;
+            if let Some(region) = &input.region {
+                write_region(&tx, &input.device_id, Some(region))?;
+            }
             for grant in grants {
                 tx.execute("INSERT INTO grants(device_id,account_id,allow_grpc,allow_ssh,confirmed)VALUES(?1,?2,?3,?4,1)",params![input.device_id,grant.account_id,grant.allow_grpc,grant.allow_ssh]).map_err(storage)?;
             }
@@ -237,12 +292,26 @@ impl DeviceStore {
         self.run(move |db| get(db, &id)).await
     }
     pub async fn list(&self) -> Result<Vec<DeviceRecord>, StoreError> {
-        self.run(|db|{let mut q=db.prepare("SELECT id,display_name,enabled,created_at FROM devices ORDER BY created_at DESC,id").map_err(storage)?;q.query_map([],row).map_err(storage)?.collect::<Result<Vec<_>,_>>().map_err(storage)}).await
+        self.run(|db| {
+            let mut query = db
+                .prepare(
+                    "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
+                     FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id
+                     ORDER BY d.created_at DESC,d.id",
+                )
+                .map_err(storage)?;
+            query
+                .query_map([], row)
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)
+        })
+        .await
     }
     pub async fn update(&self, id: &str, input: DeviceUpdate) -> Result<DeviceRecord, StoreError> {
         self.update_with_grants(id, input, None).await
     }
-    /// 设备信息及完整授权替换在同一事务提交，任何写入失败均保留原状态。
+    /// 设备信息、地区及完整授权替换在同一事务提交，任何写入失败均保留原状态。
     pub async fn update_with_grants(
         &self,
         id: &str,
@@ -251,6 +320,9 @@ impl DeviceStore {
     ) -> Result<DeviceRecord, StoreError> {
         if let Some(grants) = &grants {
             validate_grants(grants)?;
+        }
+        if let RegionUpdate::Set(Some(region)) = &input.region {
+            validate_region(region)?;
         }
         let id = id.to_owned();
         let display = name(&input.display_name)?;
@@ -262,6 +334,9 @@ impl DeviceStore {
                 params![display, input.enabled, id],
             )
             .map_err(storage)?;
+            if let RegionUpdate::Set(region) = &input.region {
+                write_region(&tx, &id, region.as_ref())?;
+            }
             if let Some(grants) = grants {
                 tx.execute("DELETE FROM grants WHERE device_id=?1", [&id])
                     .map_err(storage)?;
@@ -276,6 +351,44 @@ impl DeviceStore {
             let device = get(&tx, &id)?;
             tx.commit().map_err(storage)?;
             Ok(device)
+        })
+        .await
+    }
+    pub async fn set_regions(
+        &self,
+        device_ids: Vec<String>,
+        region: Option<DeviceRegion>,
+    ) -> Result<(), StoreError> {
+        let valid_ids = || {
+            let mut ids = HashSet::new();
+            device_ids
+                .iter()
+                .all(|id| valid_service(id) && ids.insert(id))
+        };
+        if device_ids.is_empty() || device_ids.len() > 1000 || !valid_ids() {
+            return Err(StoreError::Invalid(
+                "请选择 1～1000 台设备，设备标识必须有效且不重复".into(),
+            ));
+        }
+        if let Some(region) = &region {
+            validate_region(region)?;
+        }
+        self.run(move |db| {
+            let tx = db.transaction().map_err(storage)?;
+            for id in device_ids {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM devices WHERE id=?1)",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .map_err(storage)?;
+                if !exists {
+                    return Err(StoreError::NotFound);
+                }
+                write_region(&tx, &id, region.as_ref())?;
+            }
+            tx.commit().map_err(storage)
         })
         .await
     }
@@ -313,7 +426,19 @@ impl DeviceStore {
             return Err(StoreError::Denied);
         }
         let hashed = digest(token);
-        self.run(move|db|db.query_row("SELECT id,display_name,enabled,created_at FROM devices WHERE token_hash=?1 AND enabled=1",[hashed],row).optional().map_err(storage)?.ok_or(StoreError::Denied)).await
+        self.run(move |db| {
+            db.query_row(
+                "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
+                 FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id
+                 WHERE d.token_hash=?1 AND d.enabled=1",
+                [hashed],
+                row,
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or(StoreError::Denied)
+        })
+        .await
     }
     pub async fn grants(&self, id: &str) -> Result<Vec<Grant>, StoreError> {
         let id = id.to_owned();
@@ -329,7 +454,34 @@ impl DeviceStore {
         account: &str,
     ) -> Result<Vec<(DeviceRecord, Grant)>, StoreError> {
         let account = account.to_owned();
-        self.run(move|db|{let mut q=db.prepare("SELECT d.id,d.display_name,d.enabled,d.created_at,g.allow_grpc,g.allow_ssh FROM devices d JOIN grants g ON d.id=g.device_id WHERE g.account_id=?1 AND g.confirmed=1 AND d.enabled=1 AND (g.allow_grpc=1 OR g.allow_ssh=1) ORDER BY d.display_name,d.id").map_err(storage)?;q.query_map([&account],|r|Ok((row(r)?,Grant{account_id:account.clone(),allow_grpc:r.get(4)?,allow_ssh:r.get(5)?}))).map_err(storage)?.collect::<Result<Vec<_>,_>>().map_err(storage)}).await
+        self.run(move |db| {
+            let mut query = db
+                .prepare(
+                    "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district,
+                            g.allow_grpc,g.allow_ssh
+                     FROM devices d JOIN grants g ON d.id=g.device_id
+                     LEFT JOIN device_regions r ON r.device_id=d.id
+                     WHERE g.account_id=?1 AND g.confirmed=1 AND d.enabled=1
+                       AND (g.allow_grpc=1 OR g.allow_ssh=1)
+                     ORDER BY d.display_name,d.id",
+                )
+                .map_err(storage)?;
+            query
+                .query_map([&account], |r| {
+                    Ok((
+                        row(r)?,
+                        Grant {
+                            account_id: account.clone(),
+                            allow_grpc: r.get(7)?,
+                            allow_ssh: r.get(8)?,
+                        },
+                    ))
+                })
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)
+        })
+        .await
     }
     pub async fn authorize(
         &self,

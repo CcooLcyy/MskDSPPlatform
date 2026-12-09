@@ -1,10 +1,10 @@
 //! 管理员设备管理 API；凭据仅创建或轮换时返回，不进入设备列表。
-use super::{hub::Hub, store::*};
+use super::{hub::Hub, region::DEVICE_REGIONS_JSON, store::*};
 use crate::{accounts::AccountStore, auth, http::HttpState};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -33,6 +33,7 @@ pub fn router(http: HttpState, store: DeviceStore, accounts: AccountStore, hub: 
         .merge(
             Router::new()
                 .route("/api/v1/devices", get(list).post(create))
+                .route("/api/v1/device-regions", get(regions).put(set_regions))
                 .route(
                     "/api/v1/devices/{id}",
                     get(detail).put(update).delete(delete),
@@ -46,7 +47,12 @@ pub fn router(http: HttpState, store: DeviceStore, accounts: AccountStore, hub: 
         .with_state(state)
 }
 async fn page() -> Html<&'static str> {
-    Html(include_str!("../../web/devices.html"))
+    Html(concat!(
+        include_str!("../../web/devices.html"),
+        "\n<!--\n",
+        include_str!("../../web/device-regions.LICENSE.txt"),
+        "\n-->\n"
+    ))
 }
 async fn require_admin(State(state): State<DeviceState>, request: Request, next: Next) -> Response {
     let identity = auth::me(State(state.http), request.headers().clone()).await;
@@ -124,6 +130,44 @@ async fn list(State(state): State<DeviceState>) -> Response {
         Err(e) => e.into_response(),
     }
 }
+async fn regions() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        DEVICE_REGIONS_JSON,
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceRegionsInput {
+    device_ids: Vec<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    region: Option<DeviceRegion>,
+}
+async fn set_regions(
+    State(state): State<DeviceState>,
+    headers: HeaderMap,
+    input: Result<Json<DeviceRegionsInput>, JsonRejection>,
+) -> Response {
+    if let Err(e) = action(&headers) {
+        return e.into_response();
+    }
+    let input = match body(input) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    let count = input.device_ids.len();
+    match state
+        .store
+        .set_regions(input.device_ids, input.region)
+        .await
+    {
+        Ok(()) => {
+            tracing::info!(actor=%state.http.auth.username(),count,"管理员已批量更新设备地区");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
 async fn detail(State(state): State<DeviceState>, Path(id): Path<String>) -> Response {
     match state.store.get(&id).await {
         Ok(device) => Json(view(&state, device).await).into_response(),
@@ -158,6 +202,8 @@ struct DeviceUpdateInput {
     enabled: bool,
     #[serde(default)]
     grants: Option<Vec<Grant>>,
+    #[serde(default)]
+    region: RegionUpdate,
 }
 async fn update(
     State(state): State<DeviceState>,
@@ -181,6 +227,7 @@ async fn update(
     let settings = DeviceUpdate {
         display_name: input.display_name,
         enabled,
+        region: input.region,
     };
     let result = match input.grants {
         Some(grants) => {

@@ -113,6 +113,7 @@ async fn device_creation_keeps_existing_accounts_ungranted_without_changing_othe
             NewDevice {
                 device_id: "old-device".into(),
                 display_name: "原有设备".into(),
+                region: None,
             },
             custom_grants.clone(),
         )
@@ -123,6 +124,7 @@ async fn device_creation_keeps_existing_accounts_ungranted_without_changing_othe
             NewDevice {
                 device_id: "old-ungranted-device".into(),
                 display_name: "原有未授权设备".into(),
+                region: None,
             },
             vec![],
         )
@@ -223,6 +225,7 @@ async fn device_creation_without_accounts_keeps_empty_grants() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let created = json_body(created).await;
     assert_eq!(created["device_id"], "first-device");
+    assert_eq!(created.get("region"), Some(&Value::Null));
     let reopened = DeviceStore::open(device_db).await.unwrap();
     assert!(reopened.grants("first-device").await.unwrap().is_empty());
     assert_eq!(
@@ -417,6 +420,7 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
             NewDevice {
                 device_id: "field".into(),
                 display_name: "原设备".into(),
+                region: None,
             },
             vec![original.clone()],
         )
@@ -424,17 +428,20 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         .unwrap();
     let (app, cookie) = admin_app(store.clone(), accounts).await;
     let path = "/api/v1/devices/field";
+    let region = json!({"province":"浙江省","city":"杭州市","district":"余杭区"});
     for input in [
         json!({"display_name":"新设备","enabled":false,"grants":[{"account_id":"missing","allow_grpc":true,"allow_ssh":true}]}),
         json!({"display_name":"新设备","enabled":false,"grants":[original.clone(),original.clone()]}),
         json!({"display_name":" ","enabled":false,"grants":[]}),
         json!({"display_name":"新设备","enabled":false,"grants":[{"account_id":account.id,"allow_grpc":"true","allow_ssh":false}]}),
+        json!({"display_name":"新设备","enabled":false,"region":{"province":"浙江省","city":"杭州市","district":"朝阳区"}}),
     ] {
         let response = call(&app, "PUT", path, &cookie, "device", input).await;
         assert!(response.status().is_client_error());
         let device = store.get("field").await.unwrap();
         assert_eq!(device.display_name, "原设备");
         assert!(device.enabled);
+        assert!(device.region.is_none());
         assert_eq!(
             json!(store.grants("field").await.unwrap()),
             json!([original.clone()])
@@ -447,13 +454,14 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         path,
         &cookie,
         "device",
-        json!({"display_name":"统一保存","enabled":false,"grants":replacement}),
+        json!({"display_name":"统一保存","enabled":false,"grants":replacement,"region":region}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let saved = json_body(response).await;
     assert_eq!(saved["display_name"], "统一保存");
     assert_eq!(saved["enabled"], false);
+    assert_eq!(saved["region"], region);
     assert_eq!(json!(store.grants("field").await.unwrap()), replacement);
     assert_eq!(
         call(
@@ -468,6 +476,9 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         .status(),
         StatusCode::OK
     );
+    let detail = call(&app, "GET", path, &cookie, "", json!(null)).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    assert_eq!(json_body(detail).await["region"], region);
     assert_eq!(json!(store.grants("field").await.unwrap()), replacement);
     assert_eq!(
         call(
@@ -483,6 +494,17 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         StatusCode::NO_CONTENT
     );
     assert!(store.grants("field").await.unwrap().is_empty());
+    let cleared = call(
+        &app,
+        "PUT",
+        path,
+        &cookie,
+        "device",
+        json!({"display_name":"旧接口","enabled":true,"region":null}),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert_eq!(json_body(cleared).await.get("region"), Some(&Value::Null));
     let input = json!({"display_name":"不应保存","enabled":false,"grants":[]});
     assert_eq!(
         call(&app, "PUT", path, "", "device", input.clone())
@@ -495,4 +517,117 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(store.get("field").await.unwrap().display_name, "旧接口");
+}
+
+#[tokio::test]
+async fn batch_regions_check_permissions_and_commit_all_devices_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DeviceStore::open(dir.path().join("devices.sqlite3"))
+        .await
+        .unwrap();
+    let accounts = AccountStore::open(dir.path().join("accounts.sqlite3"))
+        .await
+        .unwrap();
+    let (app, cookie) = admin_app(store.clone(), accounts).await;
+    let path = "/api/v1/device-regions";
+    let assigned = json!({"province":"浙江省","city":"杭州市","district":"余杭区"});
+    let new_region = json!({"province":"广东省","city":"东莞市","district":null});
+    assert_eq!(
+        call(&app, "GET", path, "", "", json!(null)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let catalog = call(&app, "GET", path, &cookie, "", json!(null)).await;
+    assert_eq!(catalog.status(), StatusCode::OK);
+    assert_eq!(catalog.headers()["content-type"], "application/json");
+    assert_eq!(json_body(catalog).await["广东省"]["东莞市"], json!([]));
+    for (id, region) in [("first", assigned.clone()), ("second", Value::Null)] {
+        let response = call(
+            &app,
+            "POST",
+            "/api/v1/devices",
+            &cookie,
+            "device",
+            json!({"device_id":id,"display_name":id,"region":region}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(json_body(response).await["region"], region);
+    }
+    let new_values = json!({"device_ids":["first","second"],"region":new_region});
+    assert_eq!(
+        call(&app, "PUT", path, &cookie, "", new_values.clone())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    for (input, status) in [
+        (
+            json!({"device_ids":["first","missing"],"region":new_region}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({"device_ids":["first","first"],"region":null}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"device_ids":["first"],"region":{"province":"广东省","city":"杭州市","district":"余杭区"}}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"device_ids":["first"],"region":{"province":"浙江省","city":"杭州市","district":null}}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"device_ids":["first"]}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        assert_eq!(
+            call(&app, "PUT", path, &cookie, "device", input)
+                .await
+                .status(),
+            status
+        );
+        assert_eq!(json!(store.get("first").await.unwrap().region), assigned);
+        assert!(store.get("second").await.unwrap().region.is_none());
+    }
+    let grant = Grant {
+        account_id: "operator".into(),
+        allow_grpc: true,
+        allow_ssh: false,
+    };
+    store
+        .set_grants("first", vec![grant.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, "PUT", path, &cookie, "device", new_values)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let list = call(&app, "GET", "/api/v1/devices", &cookie, "", json!(null)).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let list = json_body(list).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[0]["region"], new_region);
+    assert_eq!(list[1]["region"], new_region);
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            path,
+            &cookie,
+            "device",
+            json!({"device_ids":["first","second"],"region":null})
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    for device in store.list().await.unwrap() {
+        assert!(device.region.is_none());
+        assert!(device.enabled);
+    }
+    assert_eq!(json!(store.grants("first").await.unwrap()), json!([grant]));
 }
