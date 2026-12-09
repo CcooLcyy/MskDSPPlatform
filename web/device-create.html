@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script id="theme-script">
+// 在首屏绘制前恢复主题，所有页面使用同一份偏好。
+(() => {
+  const key = 'mskdsp-platform-theme';
+  const valid = value => ['system', 'light', 'dark'].includes(value);
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  let preference = 'system';
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (valid(saved)) preference = saved;
+  } catch { /* 存储受限时仍可在当前页面切换主题。 */ }
+  function apply() {
+    document.documentElement.dataset.theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
+    const select = document.getElementById('theme-select');
+    if (select) select.value = preference;
+  }
+  apply();
+  system.addEventListener('change', apply);
+  window.addEventListener('storage', event => {
+    if (event.key !== key && event.key !== null) return;
+    preference = valid(event.newValue) ? event.newValue : 'system';
+    apply();
+  });
+  document.addEventListener('DOMContentLoaded', () => {
+    const select = document.getElementById('theme-select');
+    apply();
+    select.addEventListener('change', () => {
+      preference = valid(select.value) ? select.value : 'system';
+      try { window.localStorage.setItem(key, preference); }
+      catch { /* 保存失败不影响当前页面的显示。 */ }
+      apply();
+    });
+  });
+})();
+  </script>
+  <title>MskDSPPlatform · 添加设备</title>
+  <link rel="stylesheet" href="/assets/platform.css">
+  <style>
+    .create-page { max-width: 760px; }
+    .create-page .panel-body { display: grid; gap: 16px; }
+    .create-page .panel-body p { margin: 0; }
+    #message { margin-bottom: 16px; overflow-wrap: anywhere; }
+    .device-fields { display: grid; gap: 16px; }
+    .region-pickers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
+    .region-fields legend { color: var(--muted); font-size: 12px; font-weight: 500; }
+    .credential-row { display: flex; gap: 8px; margin-top: 7px; }
+    .credential-row input { font-family: monospace; }
+    .credential-row button { flex-shrink: 0; }
+    @media (max-width: 540px) { .region-pickers { grid-template-columns: 1fr; } .credential-row { flex-wrap: wrap; } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-topbar">
+      <span class="app-brand"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></span>
+      <div class="account-actions">
+        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <span id="username"></span><button id="logout" class="quiet" type="button" disabled>退出登录</button>
+      </div>
+    </header>
+    <main class="page-content create-page">
+      <div class="page-heading"><h1>添加设备</h1></div>
+      <div id="message" class="status-banner" role="status" aria-live="polite">正在确认登录状态…</div>
+      <form id="create-form" class="panel panel-body">
+        <fieldset id="device-fields" class="device-fields" disabled>
+          <label>设备名称<input id="create-name" name="display_name" required maxlength="128"></label>
+          <fieldset class="region-fields">
+            <legend>归属地区（可选）</legend>
+            <div class="region-pickers">
+              <select id="create-province" aria-label="省级地区" disabled><option value="">未归类</option></select>
+              <select id="create-city" aria-label="市级地区" disabled><option value="">选择市级地区</option></select>
+              <select id="create-district" aria-label="区县（选填）" disabled><option value="">区县（选填）</option></select>
+            </div>
+            <p id="region-unavailable" class="hint" hidden>地区目录暂不可用，仍可添加未归类设备。</p>
+          </fieldset>
+          <div class="actions"><button class="primary" type="submit">创建设备</button></div>
+        </fieldset>
+      </form>
+      <section id="credential-panel" class="panel" aria-labelledby="credential-title" hidden>
+        <div class="panel-heading"><h2 id="credential-title" tabindex="-1">设备已创建</h2></div>
+        <div class="panel-body">
+          <p class="hint">接入令牌仅显示一次，请复制并妥善保存设备 ID 和令牌。</p>
+          <div>
+            <label for="credential-id">设备 ID</label>
+            <div class="credential-row"><input id="credential-id" readonly autocomplete="off"><button id="copy-id" type="button">复制 ID</button></div>
+          </div>
+          <div>
+            <label for="credential-token">接入令牌</label>
+            <div class="credential-row"><input id="credential-token" type="password" readonly autocomplete="off"><button id="show-token" type="button" aria-pressed="false">显示令牌</button><button id="copy-token" type="button">复制令牌</button></div>
+          </div>
+          <div class="actions"><button id="create-another" type="button">继续添加</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script type="module">
+const element = id => document.getElementById(id);
+const form = element('create-form');
+const name = element('create-name');
+const province = element('create-province');
+const city = element('create-city');
+const district = element('create-district');
+const credentialPanel = element('credential-panel');
+const credentialId = element('credential-id');
+const credentialToken = element('credential-token');
+let catalog = null;
+let authorized = false;
+let busy = false;
+
+function message(text = '', error = false) {
+  const status = element('message');
+  status.textContent = text;
+  status.hidden = !text;
+  status.classList.toggle('error', error);
+}
+
+function showToken(visible) {
+  credentialToken.type = visible ? 'text' : 'password';
+  element('show-token').setAttribute('aria-pressed', String(visible));
+  element('show-token').textContent = visible ? '隐藏令牌' : '显示令牌';
+}
+
+function clearCredential() {
+  credentialId.value = '';
+  credentialToken.value = '';
+  showToken(false);
+  credentialPanel.hidden = true;
+}
+
+async function request(path, {method = 'GET', action, body} = {}) {
+  const headers = {};
+  if (action) headers['X-MskDSP-Action'] = action;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method, headers, credentials:'same-origin', cache:'no-store',
+    body:body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401 || (response.status === 403 && action !== 'auth')) {
+    authorized = false;
+    clearCredential();
+    location.replace(response.status === 401 ? '/login' : '/no-access');
+    throw new Error('当前会话无法继续添加设备。');
+  }
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || '操作失败，请稍后重试。');
+  return data;
+}
+
+function syncControls() {
+  const disabled = !authorized || busy;
+  element('device-fields').disabled = disabled;
+  element('logout').disabled = disabled;
+  element('create-another').disabled = disabled;
+}
+
+async function operation(run) {
+  if (busy) return;
+  busy = true;
+  syncControls();
+  try { await run(); }
+  catch (error) { message(error.message, true); }
+  finally { busy = false; syncControls(); }
+}
+
+function setOptions(control, placeholder, values) {
+  control.replaceChildren(new Option(placeholder, ''), ...values.map(value => new Option(value, value)));
+  control.disabled = values.length === 0;
+}
+
+function updateDistrict() {
+  const districts = catalog?.[province.value]?.[city.value] ?? [];
+  setOptions(district, city.value && !districts.length ? '无下级区县' : '区县（选填）', districts);
+}
+
+function updateCity() {
+  setOptions(city, '选择市级地区', Object.keys(catalog?.[province.value] ?? {}));
+  city.required = Boolean(province.value);
+  updateDistrict();
+}
+
+function resetRegion() {
+  setOptions(province, '未归类', Object.keys(catalog ?? {}));
+  updateCity();
+}
+
+async function loadRegionCatalog() {
+  try { catalog = await request('/api/v1/device-regions'); }
+  catch { catalog = null; }
+  resetRegion();
+  element('region-unavailable').hidden = Boolean(catalog);
+}
+
+async function copy(field, label) {
+  const value = field.value;
+  if (!value) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      message(`${label}已复制。`);
+      return;
+    }
+  } catch { /* 兼容 HTTP 页面或剪贴板授权受限的浏览器。 */ }
+  const buffer = document.createElement('textarea');
+  const previous = document.activeElement;
+  buffer.value = value;
+  buffer.readOnly = true;
+  buffer.style.cssText = 'position: fixed; left: -9999px;';
+  document.body.append(buffer);
+  try {
+    buffer.focus();
+    buffer.select();
+    buffer.setSelectionRange(0, value.length);
+    if (!document.execCommand('copy')) throw new Error();
+    message(`${label}已复制。`);
+  } catch {
+    if (field === credentialToken) showToken(true);
+    field.focus();
+    field.select();
+    message('复制失败，已选中内容，请手动复制。', true);
+  } finally {
+    buffer.value = '';
+    buffer.remove();
+    if (document.activeElement !== field) previous?.focus();
+  }
+}
+
+province.addEventListener('change', updateCity);
+city.addEventListener('change', updateDistrict);
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!authorized || form.hidden) return;
+  operation(async () => {
+    message();
+    const displayName = name.value.trim();
+    if (!displayName) throw new Error('请填写设备名称。');
+    const data = {display_name:displayName};
+    if (province.value) data.region = {
+      province:province.value, city:city.value, district:district.value || null,
+    };
+    const created = await request('/api/v1/devices', {method:'POST', action:'device', body:data});
+    credentialId.value = created.device_id;
+    credentialToken.value = created.token;
+    form.hidden = true;
+    credentialPanel.hidden = false;
+    element('credential-title').focus();
+  });
+});
+
+element('show-token').addEventListener('click', () => showToken(credentialToken.type === 'password'));
+element('copy-id').addEventListener('click', () => copy(credentialId, '设备 ID'));
+element('copy-token').addEventListener('click', () => copy(credentialToken, '接入令牌'));
+element('create-another').addEventListener('click', () => {
+  clearCredential();
+  form.reset();
+  resetRegion();
+  form.hidden = false;
+  message();
+  name.focus();
+});
+element('logout').addEventListener('click', () => operation(async () => {
+  await request('/api/v1/auth/logout', {method:'POST', action:'auth'});
+  clearCredential();
+  location.replace('/login');
+}));
+
+window.addEventListener('pagehide', clearCredential);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload();
+});
+operation(async () => {
+  const user = await request('/api/v1/auth/session');
+  if (user.role !== 'admin' && !(user.role === 'operator' && user.can_create_device)) {
+    location.replace('/no-access');
+    return;
+  }
+  element('username').textContent = user.username;
+  authorized = true;
+  await loadRegionCatalog();
+  message();
+});
+  </script>
+</body>
+</html>

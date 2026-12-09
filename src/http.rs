@@ -7,9 +7,9 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     extract::State,
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     middleware,
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use serde::Serialize;
@@ -24,24 +24,46 @@ pub struct HttpState {
 
 pub fn router(state: HttpState) -> Router {
     Router::new()
-        .route("/", get(crate::template_http::page))
         .route("/update", get(update_page))
         .route("/modbus-templates", get(crate::template_http::page))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_admin,
         ))
+        .route("/", get(home))
         .route("/login", get(auth::login_page))
+        .route("/no-access", get(no_access))
         .route("/assets/platform.css", get(platform_styles))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/auth/session", get(auth::session))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/api/v1/version", get(version))
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(auth::no_cache))
         .with_state(state)
+}
+
+async fn home(State(state): State<HttpState>, headers: HeaderMap) -> Response {
+    match state.auth.web_user(&headers).await {
+        Ok(Some(user)) if user.is_admin() => crate::template_http::page().await.into_response(),
+        Ok(Some(user)) => Redirect::to(user.landing_page).into_response(),
+        Ok(None) => Redirect::to("/login").into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn no_access(State(state): State<HttpState>, headers: HeaderMap) -> Response {
+    match state.auth.web_user(&headers).await {
+        Ok(Some(user)) if user.landing_page != "/no-access" => {
+            Redirect::to(user.landing_page).into_response()
+        }
+        Ok(Some(_)) => Html(include_str!("../web/no-access.html")).into_response(),
+        Ok(None) => Redirect::to("/login").into_response(),
+        Err(response) => response,
+    }
 }
 
 async fn update_page() -> Html<&'static str> {

@@ -1,4 +1,4 @@
-"""管理员登录页面契约与请求行为测试，仅使用 Python/Node 标准库。"""
+"""平台登录页面契约与请求行为测试，仅使用 Python/Node 标准库。"""
 import json
 from pathlib import Path
 import re
@@ -36,7 +36,7 @@ class LoginPageTests(unittest.TestCase):
         self.assertNotIn("innerHTML", page)
         self.assertIn("textContent", page)
         self.assertIn("/api/v1/auth/login", page)
-        self.assertIn("window.location.replace('/modbus-templates')", page)
+        self.assertIn("window.location.replace(landing)", page)
         self.assertNotRegex(page, r'type="password"[^>]*value=')
 
     def _run_remember_scenario(self, scenario, *, whole_page=False):
@@ -237,15 +237,23 @@ const client=createLoginClient({
   finish({ok:true,status:200,json:async()=>({username:'root',role:'admin'})});
   await loggingIn; assert.equal(redirects,1);
   await client.login('root','test-password'); assert.equal(calls.length,count);
-  // 自定义管理员用户名也能登录，空用户名和非管理员角色仍被拒绝。
-  for(const user of [{username:'operator',role:'admin'},{username:' ',role:'admin'},{username:7,role:'admin'},{username:'operator',role:'viewer'}]) {
-    let customRedirects=0;
+  for(const [user,expected] of [
+    [{username:'custom-admin',role:'admin'},'/modbus-templates'],
+    [{username:'operator',role:'operator',can_create_device:true,landing_page:'/devices/create'},'/devices/create'],
+    [{username:'operator',role:'operator',can_create_device:false,landing_page:'/no-access'},'/no-access'],
+    [{username:'operator',role:'operator',can_create_device:true,landing_page:'//example.test'},null],
+    [{username:'operator',role:'operator',can_create_device:false,landing_page:'/devices/create'},null],
+    [{username:' ',role:'admin'},null],
+    [{username:7,role:'admin'},null],
+    [{username:'operator',role:'viewer'},null]
+  ]) {
+    let landing=null;
     const customClient=createLoginClient({
       fetchImpl:async()=>({ok:true,status:200,json:async()=>user}),
-      onChange:()=>{},onSuccess:()=>customRedirects++
+      onChange:()=>{},onSuccess:path=>landing=path
     });
     await customClient.login('operator','test-password');
-    assert.equal(customRedirects,user.username==='operator' && user.role==='admin'?1:0);
+    assert.equal(landing,expected);
   }
 })().catch(error=>{console.error(error);process.exitCode=1});
 '''

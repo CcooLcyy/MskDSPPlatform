@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script id="theme-script">
+// 在首屏绘制前恢复主题，所有页面使用同一份偏好。
+(() => {
+  const key = 'mskdsp-platform-theme';
+  const valid = value => ['system', 'light', 'dark'].includes(value);
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  let preference = 'system';
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (valid(saved)) preference = saved;
+  } catch { /* 存储受限时仍可在当前页面切换主题。 */ }
+  function apply() {
+    document.documentElement.dataset.theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
+    const select = document.getElementById('theme-select');
+    if (select) select.value = preference;
+  }
+  apply();
+  system.addEventListener('change', apply);
+  window.addEventListener('storage', event => {
+    if (event.key !== key && event.key !== null) return;
+    preference = valid(event.newValue) ? event.newValue : 'system';
+    apply();
+  });
+  document.addEventListener('DOMContentLoaded', () => {
+    const select = document.getElementById('theme-select');
+    apply();
+    select.addEventListener('change', () => {
+      preference = valid(select.value) ? select.value : 'system';
+      try { window.localStorage.setItem(key, preference); }
+      catch { /* 保存失败不影响当前页面的显示。 */ }
+      apply();
+    });
+  });
+})();
+  </script>
+  <title>MskDSPPlatform · Web 账号</title>
+  <link rel="stylesheet" href="/assets/platform.css">
+  <style>
+    #message { margin-bottom: 16px; overflow-wrap: anywhere; }
+    .account-layout { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+    .account-fields { display: grid; gap: 14px; }
+    .account-fields .hint { margin: -8px 0 0; }
+    .account-fields .check-label input, .account-row .check-label input { margin: 0; }
+    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 14px; }
+    .account-row strong { overflow-wrap: anywhere; }
+    .account-entry + .account-entry { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    #account-list { margin: 0; padding: 0; list-style: none; }
+    #account-empty { margin: 0; }
+    @media (max-width: 950px) { .account-layout { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 540px) { .account-row { display: flex; flex-wrap: wrap; } .account-row strong { width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-topbar">
+      <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a>
+      <nav class="app-nav" aria-label="平台功能">
+        <a class="nav-item" href="/modbus-templates">点表工作台</a>
+        <a class="nav-item" href="/software">软件管理</a>
+        <a class="nav-item" href="/accounts">账号管理</a>
+        <a class="nav-item" href="/web-accounts" aria-current="page">Web 账号</a>
+        <a class="nav-item" href="/devices">设备管理</a>
+        <a class="nav-item" href="/update">平台维护</a>
+      </nav>
+      <div class="account-actions">
+        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <span id="username"></span><button id="logout" class="quiet" type="button" disabled>退出登录</button>
+      </div>
+    </header>
+    <main class="page-content">
+      <div class="page-heading"><h1>Web 账号</h1><button id="refresh" type="button" disabled>刷新列表</button></div>
+      <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
+      <div class="account-layout">
+        <section class="panel" aria-labelledby="create-title">
+          <div class="panel-heading"><h2 id="create-title">添加 Web 账号</h2></div>
+          <form id="create-form" class="panel-body">
+            <fieldset id="create-fields" class="account-fields" disabled>
+              <label>用户名<input id="new-username" autocomplete="off" aria-describedby="username-hint" required></label>
+              <p id="username-hint" class="hint">3～64 个字符，可用英文字母、数字、下划线、短横线和点。</p>
+              <label>密码<input id="new-password" type="password" autocomplete="new-password" aria-describedby="password-hint" required></label>
+              <p id="password-hint" class="hint">8～128 字节，至少包含一个非空白字符。</p>
+              <label class="check-label"><input id="new-create-permission" type="checkbox">添加设备</label>
+              <div class="actions"><button class="primary" type="submit">添加账号</button></div>
+            </fieldset>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="list-title">
+          <div class="panel-heading"><h2 id="list-title">已有 Web 账号</h2></div>
+          <div class="panel-body">
+            <ul id="account-list"></ul>
+            <p id="account-empty" class="muted" hidden>暂无 Web 账号。</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script type="module">
+const element = id => document.getElementById(id);
+const endpoint = '/api/v1/web-accounts';
+const list = element('account-list');
+let authorized = false;
+let accountsLoaded = false;
+let busy = false;
+
+function message(text = '', error = false) {
+  const status = element('message');
+  status.textContent = text;
+  status.hidden = !text;
+  status.classList.toggle('error', error);
+}
+
+async function request(path, {method = 'GET', action, body} = {}) {
+  const headers = {};
+  if (action) headers['X-MskDSP-Action'] = action;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method, headers, credentials:'same-origin', cache:'no-store',
+    body:body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401) {
+    authorized = false;
+    location.replace('/login');
+    throw new Error('当前会话已失效，请重新登录。');
+  }
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error || '操作失败，请稍后重试。');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function syncControls() {
+  const disabled = !authorized || busy;
+  for (const id of ['refresh', 'logout']) element(id).disabled = disabled;
+  element('create-fields').disabled = disabled || !accountsLoaded;
+  for (const fields of list.querySelectorAll('fieldset')) fields.disabled = disabled;
+}
+
+async function operation(run) {
+  if (busy) return;
+  busy = true;
+  syncControls();
+  try { await run(); }
+  catch (error) { message(error.message, true); }
+  finally { busy = false; syncControls(); }
+}
+
+function checkbox(text, checked) {
+  const label = document.createElement('label');
+  const input = document.createElement('input');
+  label.className = 'check-label';
+  input.type = 'checkbox';
+  input.checked = checked;
+  label.append(input, text);
+  return {label, input};
+}
+
+function accountRow(account) {
+  const row = document.createElement('li');
+  const form = document.createElement('form');
+  const fields = document.createElement('fieldset');
+  const name = document.createElement('strong');
+  const enabled = checkbox('启用账号', account.enabled);
+  const permission = checkbox('添加设备', account.can_create_device);
+  const submit = document.createElement('button');
+
+  row.className = 'account-entry';
+  fields.className = 'account-row';
+  name.textContent = account.username;
+  submit.type = 'submit';
+  submit.textContent = '保存';
+  submit.setAttribute('aria-label', `保存 ${account.username} 的设置`);
+  form.setAttribute('aria-label', `${account.username} 的账号设置`);
+  fields.append(name, enabled.label, permission.label, submit);
+  form.append(fields);
+  row.append(form);
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    operation(async () => {
+      message();
+      try {
+        account = await request(`${endpoint}/${encodeURIComponent(account.id)}`, {
+          method:'PUT', action:'web-account',
+          body:{
+            revision:account.revision,
+            enabled:enabled.input.checked,
+            can_create_device:permission.input.checked,
+          },
+        });
+      } catch (error) {
+        if (error.status === 409) throw new Error('账号设置已变化，请刷新列表后重新修改。');
+        throw error;
+      }
+      enabled.input.checked = account.enabled;
+      permission.input.checked = account.can_create_device;
+      message(`已保存 ${account.username} 的设置。`);
+    });
+  });
+  return row;
+}
+
+async function loadAccounts() {
+  const accounts = await request(endpoint);
+  list.replaceChildren(...accounts.map(accountRow));
+  element('account-empty').hidden = accounts.length !== 0;
+  accountsLoaded = true;
+}
+
+element('create-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!authorized || !accountsLoaded) return;
+  operation(async () => {
+    message();
+    const username = element('new-username').value.trim();
+    if (!username) throw new Error('请填写用户名。');
+    const account = await request(endpoint, {
+      method:'POST', action:'web-account',
+      body:{
+        username,
+        password:element('new-password').value,
+        can_create_device:element('new-create-permission').checked,
+      },
+    });
+    event.target.reset();
+    list.append(accountRow(account));
+    element('account-empty').hidden = true;
+    message(`已添加 Web 账号 ${account.username}。`);
+  });
+});
+
+element('refresh').addEventListener('click', () => operation(async () => {
+  await loadAccounts();
+  message('Web 账号列表已刷新。');
+}));
+element('logout').addEventListener('click', () => operation(async () => {
+  await request('/api/v1/auth/logout', {method:'POST', action:'auth'});
+  location.replace('/login');
+}));
+window.addEventListener('pagehide', () => { element('new-password').value = ''; });
+
+operation(async () => {
+  const user = await request('/api/v1/auth/me');
+  if (user.role !== 'admin') {
+    location.replace('/login');
+    return;
+  }
+  element('username').textContent = user.username;
+  authorized = true;
+  await loadAccounts();
+  message();
+});
+  </script>
+</body>
+</html>

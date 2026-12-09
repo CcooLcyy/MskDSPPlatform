@@ -5,9 +5,9 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -18,12 +18,11 @@ const LIMIT: usize = 10 * 1024 * 1024;
 
 #[derive(Clone)]
 struct TemplateState {
-    auth: HttpState,
     templates: TemplateStore,
 }
 
 pub fn router(auth: HttpState, templates: TemplateStore) -> Router {
-    let state = TemplateState { auth, templates };
+    let state = TemplateState { templates };
     Router::new()
         .route("/api/v1/modbus-templates", get(list).post(create))
         .route("/api/v1/modbus-templates/trash", get(list_trash))
@@ -34,26 +33,16 @@ pub fn router(auth: HttpState, templates: TemplateStore) -> Router {
         )
         .route("/api/v1/modbus-templates/{id}/download", get(download))
         .layer(DefaultBodyLimit::max(LIMIT))
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
+        .route_layer(middleware::from_fn_with_state(
+            auth,
+            auth::require_admin_api,
+        ))
         .layer(middleware::from_fn(auth::no_cache))
         .with_state(state)
 }
 
 pub async fn page() -> Html<&'static str> {
     Html(include_str!("../web/modbus-templates.html"))
-}
-
-async fn require_admin(
-    State(state): State<TemplateState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let identity = auth::me(State(state.auth), request.headers().clone()).await;
-    if identity.status() == StatusCode::OK {
-        next.run(request).await
-    } else {
-        identity
-    }
 }
 
 fn error(status: StatusCode, message: impl ToString) -> Response {

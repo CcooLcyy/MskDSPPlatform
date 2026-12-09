@@ -6,9 +6,9 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
-    middleware::{self, Next},
+    middleware,
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -43,7 +43,10 @@ pub fn router(http: HttpState, accounts: AccountStore, clients: ClientAuth) -> R
                     get(detail).put(update).delete(delete),
                 )
                 .route("/api/v1/accounts/{id}/password", post(reset_password))
-                .route_layer(middleware::from_fn_with_state(state.clone(), require_admin)),
+                .route_layer(middleware::from_fn_with_state(
+                    state.http.clone(),
+                    auth::require_admin_api,
+                )),
         )
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn(auth::no_cache))
@@ -52,19 +55,6 @@ pub fn router(http: HttpState, accounts: AccountStore, clients: ClientAuth) -> R
 
 async fn page() -> Html<&'static str> {
     Html(include_str!("../web/accounts.html"))
-}
-
-async fn require_admin(
-    State(state): State<AccountState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let identity = auth::me(State(state.http), request.headers().clone()).await;
-    if identity.status() == StatusCode::OK {
-        next.run(request).await
-    } else {
-        identity
-    }
 }
 
 fn error(status: StatusCode, message: impl ToString) -> Response {

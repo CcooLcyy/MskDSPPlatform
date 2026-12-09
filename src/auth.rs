@@ -1,5 +1,5 @@
-use crate::http::HttpState;
-use anyhow::{Context, Result};
+use crate::{http::HttpState, web_accounts::WebAccountStore};
+use anyhow::Result;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json,
@@ -43,18 +43,32 @@ impl Default for AuthConfig {
 }
 
 #[derive(Clone)]
-pub struct AdminAuth(Arc<AuthInner>);
+pub struct AdminAuth {
+    inner: Arc<AuthInner>,
+    web_accounts: Option<WebAccountStore>,
+}
 
 struct AuthInner {
     config: AuthConfig,
-    sessions: Mutex<HashMap<String, Instant>>,
+    sessions: Mutex<HashMap<String, WebSession>>,
     attempts: Mutex<(Instant, u32)>,
     verification_slots: Arc<Semaphore>,
 }
 
+#[derive(Clone)]
+enum Principal {
+    Administrator,
+    Operator { id: String, auth_version: i64 },
+}
+
+struct WebSession {
+    expires: Instant,
+    principal: Principal,
+}
+
 impl AdminAuth {
     pub fn username(&self) -> &str {
-        &self.0.config.username
+        &self.inner.config.username
     }
 
     pub fn new(config: AuthConfig) -> Result<Self> {
@@ -80,28 +94,76 @@ impl AdminAuth {
             Err(argon2::password_hash::Error::Password) => {}
             Err(_) => anyhow::bail!("管理员密码哈希参数不支持"),
         }
-        Ok(Self(Arc::new(AuthInner {
-            config,
-            sessions: Mutex::new(HashMap::new()),
-            attempts: Mutex::new((Instant::now(), 0)),
-            verification_slots: Arc::new(Semaphore::new(2)),
-        })))
+        Ok(Self {
+            inner: Arc::new(AuthInner {
+                config,
+                sessions: Mutex::new(HashMap::new()),
+                attempts: Mutex::new((Instant::now(), 0)),
+                verification_slots: Arc::new(Semaphore::new(2)),
+            }),
+            web_accounts: None,
+        })
     }
 
-    async fn authenticated(&self, headers: &HeaderMap) -> bool {
-        let Some(token) = session_token(headers) else {
-            return false;
-        };
-        let mut sessions = self.0.sessions.lock().await;
+    pub fn with_web_accounts(mut self, accounts: WebAccountStore) -> Self {
+        self.web_accounts = Some(accounts);
+        self
+    }
+
+    async fn principal(&self, token: &str) -> Option<Principal> {
+        let mut sessions = self.inner.sessions.lock().await;
         let now = Instant::now();
-        sessions.retain(|_, expires| *expires > now);
-        sessions.contains_key(token)
+        sessions.retain(|_, session| session.expires > now);
+        sessions.get(token).map(|session| session.principal.clone())
+    }
+
+    pub(crate) async fn web_user(&self, headers: &HeaderMap) -> Result<Option<WebUser>, Response> {
+        let Some(token) = session_token(headers) else {
+            return Ok(None);
+        };
+        match self.principal(token).await {
+            Some(Principal::Administrator) => Ok(Some(self.admin_user())),
+            Some(Principal::Operator { id, auth_version }) => {
+                if let Some(store) = &self.web_accounts {
+                    let account = store.get(&id).await.map_err(|_| auth_unavailable())?;
+                    if let Some(account) = account
+                        .filter(|account| account.enabled && account.auth_version == auth_version)
+                    {
+                        return Ok(Some(WebUser::operator(
+                            account.username,
+                            account.can_create_device,
+                        )));
+                    }
+                }
+                self.inner.sessions.lock().await.remove(token);
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) async fn device_creator(&self, headers: &HeaderMap) -> Result<WebUser, Response> {
+        match self.web_user(headers).await? {
+            Some(user) if user.can_create_device => Ok(user),
+            Some(_) => Err(error(StatusCode::FORBIDDEN, "没有添加设备权限")),
+            None => Err(error(StatusCode::UNAUTHORIZED, "请先登录平台")),
+        }
+    }
+
+    pub(crate) async fn revoke_web_account(&self, id: &str, auth_version: i64) {
+        self.inner.sessions.lock().await.retain(|_, session| {
+            !matches!(
+                &session.principal,
+                Principal::Operator { id: owner, auth_version: version }
+                    if owner == id && *version < auth_version
+            )
+        });
     }
 
     fn cookie(&self, token: &str, max_age: u64) -> String {
         format!(
             "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
-            if self.0.config.secure_cookie {
+            if self.inner.config.secure_cookie {
                 "; Secure"
             } else {
                 ""
@@ -109,11 +171,42 @@ impl AdminAuth {
         )
     }
 
-    fn user(&self) -> UserResponse {
-        UserResponse {
-            username: self.0.config.username.clone(),
+    fn admin_user(&self) -> WebUser {
+        WebUser {
+            username: self.username().to_owned(),
             role: "admin",
+            can_create_device: true,
+            landing_page: "/modbus-templates",
         }
+    }
+
+    async fn verify_login(&self, body: LoginRequest) -> Result<Option<(Principal, WebUser)>> {
+        let hash = self.inner.config.password_hash.clone();
+        let is_admin = body.username == self.username();
+        if let Some(store) = &self.web_accounts
+            && !body.username.trim().eq_ignore_ascii_case(self.username())
+        {
+            let account = store.verify(&body.username, body.password, hash).await?;
+            return Ok(account.map(|account| {
+                (
+                    Principal::Operator {
+                        id: account.id,
+                        auth_version: account.auth_version,
+                    },
+                    WebUser::operator(account.username, account.can_create_device),
+                )
+            }));
+        }
+
+        let valid_password = tokio::task::spawn_blocking(move || {
+            PasswordHash::new(&hash).is_ok_and(|hash| {
+                Argon2::default()
+                    .verify_password(body.password.as_bytes(), &hash)
+                    .is_ok()
+            })
+        })
+        .await?;
+        Ok((is_admin && valid_password).then(|| (Principal::Administrator, self.admin_user())))
     }
 }
 
@@ -174,6 +267,13 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({"error": message}))).into_response()
 }
 
+fn auth_unavailable() -> Response {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "平台账号暂不可用，请稍后重试",
+    )
+}
+
 pub async fn no_cache(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
@@ -192,18 +292,32 @@ pub async fn require_admin(
     request: Request,
     next: Next,
 ) -> Response {
-    if state.auth.authenticated(request.headers()).await {
-        next.run(request).await
-    } else {
-        Redirect::to("/login").into_response()
+    match state.auth.web_user(request.headers()).await {
+        Ok(Some(user)) if user.is_admin() => next.run(request).await,
+        Ok(Some(_)) => error(StatusCode::FORBIDDEN, "此页面仅供平台管理员使用"),
+        Ok(None) => Redirect::to("/login").into_response(),
+        Err(response) => response,
+    }
+}
+
+pub async fn require_admin_api(
+    State(state): State<HttpState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match state.auth.web_user(request.headers()).await {
+        Ok(Some(user)) if user.is_admin() => next.run(request).await,
+        Ok(Some(_)) => error(StatusCode::FORBIDDEN, "此操作仅供平台管理员使用"),
+        Ok(None) => error(StatusCode::UNAUTHORIZED, "请先登录管理员账号"),
+        Err(response) => response,
     }
 }
 
 pub async fn login_page(State(state): State<HttpState>, headers: HeaderMap) -> Response {
-    if state.auth.authenticated(&headers).await {
-        Redirect::to("/modbus-templates").into_response()
-    } else {
-        Html(include_str!("../web/login.html")).into_response()
+    match state.auth.web_user(&headers).await {
+        Ok(Some(user)) => Redirect::to(user.landing_page).into_response(),
+        Ok(None) => Html(include_str!("../web/login.html")).into_response(),
+        Err(response) => response,
     }
 }
 
@@ -215,9 +329,30 @@ pub struct LoginRequest {
 }
 
 #[derive(Serialize)]
-pub struct UserResponse {
-    username: String,
+pub(crate) struct WebUser {
+    pub username: String,
     role: &'static str,
+    can_create_device: bool,
+    pub landing_page: &'static str,
+}
+
+impl WebUser {
+    fn operator(username: String, can_create_device: bool) -> Self {
+        Self {
+            username,
+            role: "operator",
+            can_create_device,
+            landing_page: if can_create_device {
+                "/devices/create"
+            } else {
+                "/no-access"
+            },
+        }
+    }
+
+    pub(crate) fn is_admin(&self) -> bool {
+        self.role == "admin"
+    }
 }
 
 pub async fn login(
@@ -237,8 +372,8 @@ pub async fn login(
     }
     let auth = state.auth;
     {
-        // 单管理员全局每分钟最多十次，限制猜测频率和密码验证消耗。
-        let mut attempts = auth.0.attempts.lock().await;
+        // Web 登录全局每分钟最多十次，限制猜测频率和密码验证消耗。
+        let mut attempts = auth.inner.attempts.lock().await;
         if attempts.0.elapsed() >= Duration::from_secs(60) {
             *attempts = (Instant::now(), 0);
         }
@@ -254,68 +389,77 @@ pub async fn login(
         }
         attempts.1 += 1;
     }
-    let Ok(permit) = auth.0.verification_slots.clone().try_acquire_owned() else {
+    let Ok(permit) = auth.inner.verification_slots.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "登录请求繁忙，请稍后重试");
     };
-    let hash = auth.0.config.password_hash.clone();
-    let valid_username = body.username == auth.0.config.username;
-    let result = tokio::task::spawn_blocking(move || {
+    let verifier = auth.clone();
+    let result = tokio::spawn(async move {
         let _permit = permit;
-        // 无论用户名是否正确都验证哈希，不通过耗时泄露用户名是否存在。
-        PasswordHash::new(&hash).is_ok_and(|hash| {
-            Argon2::default()
-                .verify_password(body.password.as_bytes(), &hash)
-                .is_ok()
-        }) && valid_username
+        verifier.verify_login(body).await
     })
-    .await
-    .context("管理员密码验证任务失败");
-    match result {
-        Ok(true) => {}
-        Ok(false) => {
-            warn!("管理员登录失败：用户名或密码不正确");
+    .await;
+    let (principal, user) = match result {
+        Ok(Ok(Some(authenticated))) => authenticated,
+        Ok(Ok(None)) => {
+            warn!("平台 Web 登录失败：用户名或密码不正确");
             return error(StatusCode::UNAUTHORIZED, "用户名或密码不正确");
         }
-        Err(_) => {
-            return error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "暂时无法验证登录，请稍后重试",
-            );
-        }
-    }
+        _ => return auth_unavailable(),
+    };
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let mut sessions = auth.0.sessions.lock().await;
+    let mut sessions = auth.inner.sessions.lock().await;
     let now = Instant::now();
-    sessions.retain(|_, expires| *expires > now);
+    sessions.retain(|_, session| session.expires > now);
     if let Some(old) = session_token(&headers) {
         sessions.remove(old);
     }
-    if sessions.len() >= MAX_SESSIONS {
+    let administrator = user.is_admin();
+    let sessions_for_role = sessions
+        .values()
+        .filter(|session| administrator == matches!(&session.principal, Principal::Administrator))
+        .count();
+    if sessions_for_role >= MAX_SESSIONS {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
             "当前登录会话过多，请稍后重试",
         );
     }
+    let session_seconds = auth.inner.config.session_seconds;
     sessions.insert(
         token.clone(),
-        now + Duration::from_secs(auth.0.config.session_seconds),
+        WebSession {
+            expires: now + Duration::from_secs(session_seconds),
+            principal,
+        },
     );
-    let mut response = Json(auth.user()).into_response();
+    info!(actor = %user.username, "平台 Web 登录成功");
+    let mut response = Json(user).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        auth.cookie(&token, auth.0.config.session_seconds)
-            .parse()
-            .unwrap(),
+        auth.cookie(&token, session_seconds).parse().unwrap(),
     );
-    info!("管理员登录成功");
     response
 }
 
 pub async fn me(State(state): State<HttpState>, headers: HeaderMap) -> Response {
-    if state.auth.authenticated(&headers).await {
-        Json(state.auth.user()).into_response()
-    } else {
-        error(StatusCode::UNAUTHORIZED, "请先登录管理员账号")
+    // 平台常驻管理进程只通过这个接口验证管理员身份。
+    if let Some(token) = session_token(&headers)
+        && matches!(
+            state.auth.principal(token).await,
+            Some(Principal::Administrator)
+        )
+    {
+        return Json(serde_json::json!({"username": state.auth.username(), "role": "admin"}))
+            .into_response();
+    }
+    error(StatusCode::UNAUTHORIZED, "请先登录管理员账号")
+}
+
+pub async fn session(State(state): State<HttpState>, headers: HeaderMap) -> Response {
+    match state.auth.web_user(&headers).await {
+        Ok(Some(user)) => Json(user).into_response(),
+        Ok(None) => error(StatusCode::UNAUTHORIZED, "请先登录平台"),
+        Err(response) => response,
     }
 }
 
@@ -324,14 +468,14 @@ pub async fn logout(State(state): State<HttpState>, headers: HeaderMap) -> Respo
         return error(StatusCode::FORBIDDEN, "缺少操作标记或跨源请求");
     }
     if let Some(token) = session_token(&headers) {
-        state.auth.0.sessions.lock().await.remove(token);
+        state.auth.inner.sessions.lock().await.remove(token);
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
         state.auth.cookie("", 0).parse().unwrap(),
     );
-    info!("管理员会话已退出");
+    info!("平台 Web 会话已退出");
     response
 }
 
@@ -535,7 +679,7 @@ mod tests {
         let response = sign_in(&app, "").await;
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(response.headers()[header::RETRY_AFTER], "60");
-        auth.0.attempts.lock().await.0 = Instant::now() - Duration::from_secs(61);
+        auth.inner.attempts.lock().await.0 = Instant::now() - Duration::from_secs(61);
         assert_eq!(sign_in(&app, "").await.status(), StatusCode::OK);
     }
 
@@ -551,8 +695,8 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        for expiry in auth.0.sessions.lock().await.values_mut() {
-            *expiry = Instant::now();
+        for session in auth.inner.sessions.lock().await.values_mut() {
+            session.expires = Instant::now();
         }
         assert_eq!(
             request(&app, "GET", "/api/v1/auth/me", &session, "", "", "")
@@ -560,7 +704,7 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        assert!(auth.0.sessions.lock().await.is_empty());
+        assert!(auth.inner.sessions.lock().await.is_empty());
     }
 
     // 缺少操作标记、跨源、畸形及超大请求被拒绝；非法退出不能撤销会话。

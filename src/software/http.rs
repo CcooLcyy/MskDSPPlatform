@@ -3,9 +3,9 @@ use crate::{auth, http::HttpState};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -19,14 +19,12 @@ use tracing::warn;
 
 #[derive(Clone)]
 struct SoftwareState {
-    auth: HttpState,
     store: SoftwareStore,
     public_base_url: String,
 }
 
 pub fn router(auth: HttpState, store: SoftwareStore, public_base_url: String) -> Router {
     let state = SoftwareState {
-        auth,
         store,
         public_base_url,
     };
@@ -49,17 +47,17 @@ pub fn router(auth: HttpState, store: SoftwareStore, public_base_url: String) ->
                 .route("/api/v1/software/cleanup/preview", post(preview_cleanup))
                 .layer(DefaultBodyLimit::max(512 * 1024)),
         )
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_admin))
+        .route_layer(middleware::from_fn_with_state(
+            auth.clone(),
+            auth::require_admin_api,
+        ))
         .layer(middleware::from_fn(auth::no_cache));
     let page = Router::new()
         .route(
             "/software",
             get(|| async { Html(include_str!("../../web/software.html")) }),
         )
-        .route_layer(middleware::from_fn_with_state(
-            state.auth.clone(),
-            auth::require_admin,
-        ))
+        .route_layer(middleware::from_fn_with_state(auth, auth::require_admin))
         .layer(middleware::from_fn(auth::no_cache));
     Router::new()
         .merge(admin)
@@ -73,19 +71,6 @@ pub fn router(auth: HttpState, store: SoftwareStore, public_base_url: String) ->
         .route("/mskdsp-lower-x64/ci/latest.json", get(lower_x64_manifest))
         .route("/software/packages/{id}/{name}", get(download))
         .with_state(state)
-}
-
-async fn require_admin(
-    State(state): State<SoftwareState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let identity = auth::me(State(state.auth), request.headers().clone()).await;
-    if identity.status() == StatusCode::OK {
-        next.run(request).await
-    } else {
-        identity
-    }
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -817,7 +802,6 @@ mod tests {
         headers.insert(header::HOST, "platform.example".parse().unwrap());
         headers.insert("X-MskDSP-Action", "software".parse().unwrap());
         let state = SoftwareState {
-            auth,
             store: store.clone(),
             public_base_url: "https://updates.example".into(),
         };

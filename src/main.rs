@@ -13,6 +13,8 @@ mod software;
 mod state;
 mod template_grpc;
 mod template_http;
+mod web_account_http;
+mod web_accounts;
 
 use anyhow::Result;
 use config::AppConfig;

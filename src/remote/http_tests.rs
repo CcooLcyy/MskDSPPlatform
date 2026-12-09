@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     auth::{AdminAuth, AuthConfig, hash_password},
     state::SessionRegistry,
+    web_accounts::WebAccountStore,
 };
 use axum::{
     body::{Body, to_bytes},
@@ -35,36 +36,213 @@ async fn call(
 async fn json_body(response: Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
-async fn admin_app(store: DeviceStore, accounts: AccountStore) -> (Router, String) {
-    let state = HttpState {
-        auth: AdminAuth::new(AuthConfig {
-            password_hash: hash_password("admin-test-password").unwrap(),
-            ..AuthConfig::default()
-        })
-        .unwrap(),
+fn test_admin_auth() -> AdminAuth {
+    AdminAuth::new(AuthConfig {
+        password_hash: hash_password("admin-test-password").unwrap(),
+        ..AuthConfig::default()
+    })
+    .unwrap()
+}
+
+fn http_state(auth: AdminAuth) -> HttpState {
+    HttpState {
+        auth,
         sessions: SessionRegistry::default(),
         protocol_version: "platform.v1".into(),
-    };
-    let app =
-        crate::http::router(state.clone()).merge(router(state, store, accounts, Hub::default()));
-    let login = call(
-        &app,
+    }
+}
+
+async fn login(app: &Router, username: &str, password: &str) -> (Response, String) {
+    let response = call(
+        app,
         "POST",
         "/api/v1/auth/login",
         "",
         "auth",
-        json!({"username":"root","password":"admin-test-password"}),
+        json!({"username": username, "password": password}),
     )
     .await;
-    assert_eq!(login.status(), StatusCode::OK);
-    let cookie = login.headers()["set-cookie"]
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response.headers()["set-cookie"]
         .to_str()
         .unwrap()
         .split(';')
         .next()
         .unwrap()
         .to_owned();
+    (response, cookie)
+}
+
+async fn admin_app(store: DeviceStore, accounts: AccountStore) -> (Router, String) {
+    let state = http_state(test_admin_auth());
+    let app =
+        crate::http::router(state.clone()).merge(router(state, store, accounts, Hub::default()));
+    let (_, cookie) = login(&app, "root", "admin-test-password").await;
     (app, cookie)
+}
+
+#[tokio::test]
+async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DeviceStore::open(dir.path().join("devices.sqlite3"))
+        .await
+        .unwrap();
+    let accounts = AccountStore::open(dir.path().join("accounts.sqlite3"))
+        .await
+        .unwrap();
+    let web_accounts = WebAccountStore::open(dir.path().join("web-accounts.sqlite3"))
+        .await
+        .unwrap();
+    let state = http_state(test_admin_auth().with_web_accounts(web_accounts.clone()));
+    let app = crate::http::router(state.clone())
+        .merge(crate::web_account_http::router(state.clone(), web_accounts))
+        .merge(router(state, store.clone(), accounts, Hub::default()));
+    let (_, root_cookie) = login(&app, "root", "admin-test-password").await;
+
+    let web_accounts_path = "/api/v1/web-accounts";
+    let username = "device-creator";
+    let password = "operator-test-password";
+    let account_input = json!({
+        "username": username,
+        "password": password,
+        "can_create_device": true,
+    });
+    let account = call(
+        &app,
+        "POST",
+        web_accounts_path,
+        &root_cookie,
+        "web-account",
+        account_input.clone(),
+    )
+    .await;
+    assert_eq!(account.status(), StatusCode::CREATED);
+    let account = json_body(account).await;
+    let account_id = account["id"].as_str().unwrap();
+    let account_path = format!("{web_accounts_path}/{account_id}");
+
+    let (response, operator_cookie) = login(&app, username, password).await;
+    let operator = json_body(response).await;
+    assert_eq!(operator["role"], "operator");
+    assert_eq!(operator["landing_page"], "/devices/create");
+    assert_eq!(operator["can_create_device"], true);
+    for path in ["/devices/create", "/api/v1/device-regions"] {
+        let response = call(&app, "GET", path, &operator_cookie, "", Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK, "GET {path}");
+    }
+
+    let devices_path = "/api/v1/devices";
+    let device_input = json!({"display_name": "现场新增设备"});
+    let created = call(
+        &app,
+        "POST",
+        devices_path,
+        &operator_cookie,
+        "device",
+        device_input.clone(),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json_body(created).await;
+    assert_eq!(created["enabled"], true);
+    let device_id = created["device_id"].as_str().unwrap();
+    let token = created["token"].as_str().unwrap();
+    assert_eq!(
+        store.authenticate(token).await.unwrap().device_id,
+        device_id
+    );
+
+    let device_path = format!("{devices_path}/{device_id}");
+    let token_path = format!("{device_path}/token");
+    let detail = call(&app, "GET", &device_path, &root_cookie, "", Value::Null).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    let detail = json_body(detail).await;
+    assert_eq!(detail["device_id"], device_id);
+    assert_eq!(detail["enabled"], true);
+    assert!(detail.get("token").is_none());
+    let listed = call(&app, "GET", devices_path, &root_cookie, "", Value::Null).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = json_body(listed).await;
+    assert_eq!(listed[0]["device_id"], device_id);
+    assert_eq!(listed[0]["enabled"], true);
+
+    let remove_permission = json!({
+        "revision": account["revision"],
+        "enabled": true,
+        "can_create_device": false,
+    });
+    for (method, path, action, input) in [
+        ("GET", devices_path, "", Value::Null),
+        ("GET", device_path.as_str(), "", Value::Null),
+        ("POST", token_path.as_str(), "device", Value::Null),
+        ("GET", web_accounts_path, "", Value::Null),
+        ("POST", web_accounts_path, "web-account", account_input),
+        (
+            "PUT",
+            account_path.as_str(),
+            "web-account",
+            remove_permission.clone(),
+        ),
+    ] {
+        let response = call(&app, method, path, &operator_cookie, action, input).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    let me = call(
+        &app,
+        "GET",
+        "/api/v1/auth/me",
+        &operator_cookie,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(me.status(), StatusCode::UNAUTHORIZED);
+
+    let revoked = call(
+        &app,
+        "PUT",
+        &account_path,
+        &root_cookie,
+        "web-account",
+        remove_permission,
+    )
+    .await;
+    assert_eq!(revoked.status(), StatusCode::OK);
+    let revoked = json_body(revoked).await;
+    let session_path = "/api/v1/auth/session";
+    let session = call(&app, "GET", session_path, &operator_cookie, "", Value::Null).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session = json_body(session).await;
+    assert_eq!(session["can_create_device"], false);
+    assert_eq!(session["landing_page"], "/no-access");
+    let denied = call(
+        &app,
+        "POST",
+        devices_path,
+        &operator_cookie,
+        "device",
+        device_input,
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(store.list().await.unwrap().len(), 1);
+
+    let disabled = call(
+        &app,
+        "PUT",
+        &account_path,
+        &root_cookie,
+        "web-account",
+        json!({
+            "revision": revoked["revision"],
+            "enabled": false,
+            "can_create_device": false,
+        }),
+    )
+    .await;
+    assert_eq!(disabled.status(), StatusCode::OK);
+    let session = call(&app, "GET", session_path, &operator_cookie, "", Value::Null).await;
+    assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
 }
 
 // 创建设备不自动授权已有账号；旧设备明确授权、禁用状态和后建账号不受影响。
@@ -257,15 +435,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
         })
         .await
         .unwrap();
-    let state = HttpState {
-        auth: AdminAuth::new(AuthConfig {
-            password_hash: hash_password("admin-test-password").unwrap(),
-            ..AuthConfig::default()
-        })
-        .unwrap(),
-        sessions: SessionRegistry::default(),
-        protocol_version: "platform.v1".into(),
-    };
+    let state = http_state(test_admin_auth());
     let app = crate::http::router(state.clone()).merge(router(
         state,
         store.clone(),
@@ -278,23 +448,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let login = call(
-        &app,
-        "POST",
-        "/api/v1/auth/login",
-        "",
-        "auth",
-        json!({"username":"root","password":"admin-test-password"}),
-    )
-    .await;
-    assert_eq!(login.status(), StatusCode::OK);
-    let cookie = login.headers()["set-cookie"]
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_owned();
+    let (_, cookie) = login(&app, "root", "admin-test-password").await;
     assert_eq!(
         call(
             &app,

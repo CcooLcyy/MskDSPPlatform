@@ -39,7 +39,7 @@
   });
 })();
   </script>
-  <title>MskDSPPlatform · 管理员登录</title>
+  <title>MskDSPPlatform · 平台登录</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
     .login-screen { min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: 28px 48px 22px; }
@@ -85,8 +85,8 @@
         <div class="login-capabilities" aria-label="平台功能"><span>点表工作台</span><span>软件管理</span><span>平台维护</span></div>
       </div>
       <section class="login-card panel" aria-labelledby="login-heading">
-        <h2 id="login-heading">管理员登录</h2>
-        <p class="login-intro">使用你的平台管理员账号继续。</p>
+        <h2 id="login-heading">平台登录</h2>
+        <p class="login-intro">使用平台管理员账号或 Web 账号继续。</p>
         <form id="login-form" method="post" action="/api/v1/auth/login">
           <div class="login-field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" aria-describedby="message" placeholder="请输入用户名" required autofocus></div>
           <div class="login-field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="message" placeholder="请输入密码" required></div>
@@ -95,7 +95,7 @@
           <button id="submit" class="primary" type="submit">登录</button>
           <p id="message" class="login-feedback" role="status" aria-live="polite"></p>
         </form>
-        <p class="login-footnote">此入口仅供平台管理员使用。上位机登录账号由管理员在“账号管理”中添加。</p>
+        <p class="login-footnote">Web 账号由平台管理员在“Web 账号”中添加。</p>
         <noscript>请启用 JavaScript 以登录管理平台。</noscript>
       </section>
     </main>
@@ -153,6 +153,14 @@ function restoreRememberedLogin(fields, saved) {
   }
 }
 
+function loginLanding(user) {
+  if (typeof user?.username !== 'string' || !user.username.trim()) return null;
+  if (user.role === 'admin') return '/modbus-templates';
+  if (user.role !== 'operator' || typeof user.can_create_device !== 'boolean') return null;
+  const landing = user.can_create_device ? '/devices/create' : '/no-access';
+  return user.landing_page === landing ? landing : null;
+}
+
 function createLoginClient({fetchImpl, onChange, onSuccess, memory = null}) {
   let pending = false, finished = false, error = '';
   const snapshot = () => ({pending, finished, error, notice:memory?.notice() || ''});
@@ -182,14 +190,15 @@ function createLoginClient({fetchImpl, onChange, onSuccess, memory = null}) {
           error = typeof body?.error === 'string' ? body.error : response.status === 429 ? '登录尝试过多，请稍后重试' : '登录失败，请重新输入用户名和密码';
           return;
         }
-        if (typeof body?.username !== 'string' || !body.username.trim() || body?.role !== 'admin') {
+        const landing = loginLanding(body);
+        if (!landing) {
           error = '登录接口返回了无法识别的用户信息';
           return;
         }
-        // 只保存通过管理员身份验证的本次输入，失败时保留原先记录。
+        // 只保存通过身份验证的本次输入，失败时保留原先记录。
         if (remember) memory?.save(username.trim(), password);
         finished = true;
-        onSuccess();
+        onSuccess(landing);
       } catch { error = '暂时无法连接平台，请稍后重试'; }
       finally { clearTimeout(timer); pending = false; notify(); }
     },
@@ -210,7 +219,7 @@ showRememberNotice();
 const client = createLoginClient({
   memory,
   fetchImpl:window.fetch.bind(window),
-  onSuccess:() => window.location.replace('/modbus-templates'),
+  onSuccess:landing => window.location.replace(landing),
   onChange:({pending, finished, error}) => {
     element('submit').disabled = pending || finished;
     element('submit').textContent = pending ? '正在登录…' : finished ? '登录成功' : '登录';

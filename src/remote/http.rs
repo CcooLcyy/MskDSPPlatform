@@ -1,13 +1,13 @@
-//! 管理员设备管理 API；凭据仅创建或轮换时返回，不进入设备列表。
+//! 设备管理 API；凭据仅创建或轮换时返回，不进入设备列表。
 use super::{hub::Hub, region::DEVICE_REGIONS_JSON, store::*};
 use crate::{accounts::AccountStore, auth, http::HttpState};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
-    middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    middleware,
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post, put},
 };
 use serde::{Deserialize, Serialize};
 #[derive(Clone)]
@@ -32,16 +32,22 @@ pub fn router(http: HttpState, store: DeviceStore, accounts: AccountStore, hub: 
         ))
         .merge(
             Router::new()
-                .route("/api/v1/devices", get(list).post(create))
-                .route("/api/v1/device-regions", get(regions).put(set_regions))
+                .route("/api/v1/devices", get(list))
+                .route("/api/v1/device-regions", put(set_regions))
                 .route(
                     "/api/v1/devices/{id}",
                     get(detail).put(update).delete(delete),
                 )
                 .route("/api/v1/devices/{id}/grants", get(grants).put(set_grants))
                 .route("/api/v1/devices/{id}/token", post(rotate))
-                .route_layer(middleware::from_fn_with_state(state.clone(), require_admin)),
+                .route_layer(middleware::from_fn_with_state(
+                    state.http.clone(),
+                    auth::require_admin_api,
+                )),
         )
+        .route("/devices/create", get(create_page))
+        .route("/api/v1/devices", post(create))
+        .route("/api/v1/device-regions", get(regions))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(auth::no_cache))
         .with_state(state)
@@ -54,12 +60,22 @@ async fn page() -> Html<&'static str> {
         "\n-->\n"
     ))
 }
-async fn require_admin(State(state): State<DeviceState>, request: Request, next: Next) -> Response {
-    let identity = auth::me(State(state.http), request.headers().clone()).await;
-    if identity.status() == StatusCode::OK {
-        next.run(request).await
-    } else {
-        identity
+async fn create_page(State(state): State<DeviceState>, headers: HeaderMap) -> Response {
+    match state.http.auth.device_creator(&headers).await {
+        Ok(_) => Html(concat!(
+            include_str!("../../web/device-create.html"),
+            "\n<!--\n",
+            include_str!("../../web/device-regions.LICENSE.txt"),
+            "\n-->\n"
+        ))
+        .into_response(),
+        Err(response) if response.status() == StatusCode::UNAUTHORIZED => {
+            Redirect::to("/login").into_response()
+        }
+        Err(response) if response.status() == StatusCode::FORBIDDEN => {
+            Redirect::to("/no-access").into_response()
+        }
+        Err(response) => response,
     }
 }
 fn error(code: StatusCode, message: impl ToString) -> Response {
@@ -130,11 +146,15 @@ async fn list(State(state): State<DeviceState>) -> Response {
         Err(e) => e.into_response(),
     }
 }
-async fn regions() -> impl IntoResponse {
+async fn regions(State(state): State<DeviceState>, headers: HeaderMap) -> Response {
+    if let Err(response) = state.http.auth.device_creator(&headers).await {
+        return response;
+    }
     (
         [(header::CONTENT_TYPE, "application/json")],
         DEVICE_REGIONS_JSON,
     )
+        .into_response()
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,17 +199,24 @@ async fn create(
     headers: HeaderMap,
     input: Result<Json<NewDevice>, JsonRejection>,
 ) -> Response {
+    let user = match state.http.auth.device_creator(&headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
     if let Err(e) = action(&headers) {
         return e.into_response();
     }
-    let input = match body(input) {
+    let mut input = match body(input) {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
+    if !user.is_admin() {
+        input.device_id = new_device_id();
+    }
     // 普通账号必须逐台明确授权，管理员通过角色自动获得设备访问权限。
     match state.store.create(input, vec![]).await {
         Ok(created) => {
-            tracing::info!(actor=%state.http.auth.username(),device_id=%created.device.device_id,"管理员已创建设备，普通账号授权默认为空");
+            tracing::info!(actor=%user.username,device_id=%created.device.device_id,"已创建设备，普通账号授权默认为空");
             (StatusCode::CREATED, Json(created)).into_response()
         }
         Err(e) => e.into_response(),

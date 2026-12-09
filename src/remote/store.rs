@@ -96,7 +96,7 @@ fn token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 // 省略标识时由平台分配，与可修改的展示名称保持独立。
-fn new_device_id() -> String {
+pub(super) fn new_device_id() -> String {
     format!("device-{}", Uuid::new_v4().simple())
 }
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {

@@ -33,11 +33,6 @@ impl PlatformRuntime {
 
     pub async fn run(self) -> Result<()> {
         let protocol_version: Arc<str> = self.config.runtime.protocol_version.clone().into();
-        let http_state = HttpState {
-            sessions: self.sessions.clone(),
-            protocol_version: protocol_version.clone(),
-            auth: AdminAuth::new(self.config.auth.clone())?,
-        };
         let working_directory = std::env::current_dir().context("读取平台工作目录失败")?;
         let runtime_directory =
             std::env::var_os("MSKDSP_RUNTIME_DIR").filter(|directory| !directory.is_empty());
@@ -46,6 +41,16 @@ impl PlatformRuntime {
             runtime_directory.clone(),
             &working_directory,
         );
+        let web_accounts = crate::web_accounts::WebAccountStore::open(
+            data_root.join("web-accounts").join("accounts.sqlite3"),
+        )
+        .await
+        .context("初始化平台 Web 账号存储失败")?;
+        let http_state = HttpState {
+            sessions: self.sessions.clone(),
+            protocol_version: protocol_version.clone(),
+            auth: AdminAuth::new(self.config.auth.clone())?.with_web_accounts(web_accounts.clone()),
+        };
         let templates_directory = data_root.join("modbus-templates");
         info!(
             data_directory = %data_root.display(),
@@ -87,6 +92,10 @@ impl PlatformRuntime {
         );
         let public_base_url = self.config.software.public_base_url.clone();
         let http_router = http::router(http_state.clone())
+            .merge(crate::web_account_http::router(
+                http_state.clone(),
+                web_accounts,
+            ))
             .merge(crate::account_http::router(
                 http_state.clone(),
                 accounts.clone(),
