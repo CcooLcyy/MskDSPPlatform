@@ -39,21 +39,19 @@
   });
 })();
   </script>
-  <title>MskDSPPlatform · Web 账号</title>
+  <title>MskDSPPlatform · 账号管理</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    #message { margin-bottom: 16px; overflow-wrap: anywhere; }
-    .account-layout { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 2fr); gap: 18px; align-items: start; }
-    .account-fields { display: grid; gap: 14px; }
-    .account-fields .hint { margin: -8px 0 0; }
-    .account-fields .check-label input, .account-row .check-label input { margin: 0; }
-    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 14px; }
-    .account-row strong { overflow-wrap: anywhere; }
-    .account-entry + .account-entry { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-    #account-list { margin: 0; padding: 0; list-style: none; }
-    #account-empty { margin: 0; }
-    @media (max-width: 950px) { .account-layout { grid-template-columns: minmax(0, 1fr); } }
-    @media (max-width: 540px) { .account-row { display: flex; flex-wrap: wrap; } .account-row strong { width: 100%; } }
+    #message { margin-bottom: 12px; overflow-wrap: anywhere; }
+    #account-empty-message { text-align: center; white-space: normal; }
+    #edit-username { display: block; margin-top: 7px; color: var(--text); overflow-wrap: anywhere; }
+    .account-dialog-body { display: grid; gap: 12px; }
+    .account-dialog-body .hint { margin: 0; }
+    .account-dialog-body .check-label input { margin: 0; }
+    .account-dialog-body .status-banner { margin: 0; overflow-wrap: anywhere; }
+    .account-dialog-actions { padding: 12px 18px; border-top: 1px solid var(--border); }
+    .permission-option { padding: 9px 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--subtle); }
+    .permission-option .hint { margin: 3px 0 0 20px; }
   </style>
 </head>
 <body>
@@ -73,42 +71,81 @@
       </div>
     </header>
     <main class="page-content">
-      <div class="page-heading"><h1>Web 账号</h1><div class="page-actions"><a href="/accounts">上位机账号</a><button id="refresh" type="button" disabled>刷新列表</button></div></div>
-      <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
-      <div class="account-layout">
-        <section class="panel" aria-labelledby="create-title">
-          <div class="panel-heading"><h2 id="create-title">添加 Web 账号</h2></div>
-          <form id="create-form" class="panel-body">
-            <fieldset id="create-fields" class="account-fields" disabled>
-              <label>用户名<input id="new-username" autocomplete="off" aria-describedby="username-hint" required></label>
-              <p id="username-hint" class="hint">3～64 个字符，可用英文字母、数字、下划线、短横线和点。</p>
-              <label>密码<input id="new-password" type="password" autocomplete="new-password" aria-describedby="password-hint" required></label>
-              <p id="password-hint" class="hint">8～128 字节，至少包含一个非空白字符。</p>
-              <label class="check-label"><input id="new-create-permission" type="checkbox">添加设备</label>
-              <div class="actions"><button class="primary" type="submit">添加账号</button></div>
-            </fieldset>
-          </form>
-        </section>
-        <section class="panel" aria-labelledby="list-title">
-          <div class="panel-heading"><h2 id="list-title">已有 Web 账号</h2></div>
-          <div class="panel-body">
-            <ul id="account-list"></ul>
-            <p id="account-empty" class="muted" hidden>暂无 Web 账号。</p>
-          </div>
-        </section>
+      <div class="page-heading"><h1>账号管理</h1></div>
+      <nav class="account-tabs" aria-label="账号类型">
+        <a href="/accounts">上位机账号</a>
+        <a href="/web-accounts" aria-current="page">Web 账号</a>
+      </nav>
+      <div class="account-toolbar">
+        <div class="account-filters">
+          <label for="search">搜索<input id="search" type="search" placeholder="用户名" disabled></label>
+          <label for="enabled-filter">账号状态<select id="enabled-filter" disabled><option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已禁用</option></select></label>
+        </div>
+        <div class="page-actions">
+          <button id="refresh" type="button" disabled>刷新列表</button>
+          <button id="new-account" class="primary" type="button" aria-haspopup="dialog" disabled>添加 Web 账号</button>
+        </div>
       </div>
+      <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
+      <section id="account-table-panel" class="account-table-panel panel" aria-label="Web 账号列表">
+        <div class="account-table-scroll" tabindex="0" role="region" aria-label="Web 账号列表">
+          <table class="account-table">
+            <thead><tr><th scope="col">用户名</th><th scope="col">账号状态</th><th scope="col">功能权限</th><th scope="col">操作</th></tr></thead>
+            <tbody id="account-list"></tbody>
+            <tbody id="account-empty" hidden><tr><td id="account-empty-message" class="muted" colspan="4"></td></tr></tbody>
+          </table>
+        </div>
+        <div id="account-count" class="account-list-footer" role="status" aria-live="polite" hidden></div>
+      </section>
     </main>
   </div>
+  <dialog id="create-dialog" class="account-dialog" aria-labelledby="create-title">
+    <div class="account-dialog-header"><h2 id="create-title">添加 Web 账号</h2><button id="close-create" class="account-dialog-close quiet" type="button" aria-label="关闭添加账号">×</button></div>
+    <form id="create-form" method="dialog" autocomplete="off">
+      <fieldset id="create-fields" class="account-dialog-body">
+        <label for="new-username">用户名<input id="new-username" autocomplete="off" aria-describedby="username-hint" required autofocus></label>
+        <p id="username-hint" class="hint">3～64 个字符，可用英文字母、数字、下划线、短横线和点。</p>
+        <label for="new-password">密码<input id="new-password" type="password" autocomplete="new-password" aria-describedby="password-hint" required></label>
+        <p id="password-hint" class="hint">8～128 字节，至少包含一个非空白字符。</p>
+        <fieldset>
+          <legend>功能权限</legend>
+          <div class="permission-option">
+            <label class="check-label" for="new-create-permission"><input id="new-create-permission" type="checkbox" aria-describedby="create-permission-hint">添加设备</label>
+            <p id="create-permission-hint" class="hint">创建设备后立即启用，可复制设备 ID 和接入令牌。</p>
+          </div>
+        </fieldset>
+        <p id="create-message" class="status-banner" role="alert" hidden></p>
+      </fieldset>
+      <div class="account-dialog-actions"><button id="cancel-create" type="button">取消</button><button id="submit-create" class="primary" type="submit">添加账号</button></div>
+    </form>
+  </dialog>
+  <dialog id="edit-dialog" class="account-dialog" aria-labelledby="edit-title">
+    <div class="account-dialog-header"><h2 id="edit-title">编辑 Web 账号</h2><button id="close-edit" class="account-dialog-close quiet" type="button" aria-label="关闭编辑账号">×</button></div>
+    <form id="edit-form" method="dialog">
+      <fieldset id="edit-fields" class="account-dialog-body">
+        <div><span class="hint">用户名</span><strong id="edit-username"></strong></div>
+        <label class="check-label" for="edit-enabled"><input id="edit-enabled" type="checkbox" autofocus>启用账号</label>
+        <label class="check-label" for="edit-create-permission"><input id="edit-create-permission" type="checkbox">添加设备</label>
+        <p id="edit-message" class="status-banner" role="alert" hidden></p>
+      </fieldset>
+      <div class="account-dialog-actions"><button id="cancel-edit" type="button">取消</button><button id="submit-edit" class="primary" type="submit">保存修改</button></div>
+    </form>
+  </dialog>
   <script type="module">
 const element = id => document.getElementById(id);
 const endpoint = '/api/v1/web-accounts';
 const list = element('account-list');
+const createDialog = element('create-dialog');
+const editDialog = element('edit-dialog');
+let accounts = [];
 let authorized = false;
 let accountsLoaded = false;
 let busy = false;
+let editing = null;
+let editConflict = false;
 
-function message(text = '', error = false) {
-  const status = element('message');
+function message(text = '', error = false, id = 'message') {
+  const status = element(id);
   status.textContent = text;
   status.hidden = !text;
   status.classList.toggle('error', error);
@@ -124,6 +161,7 @@ async function request(path, {method = 'GET', action, body} = {}) {
   });
   if (response.status === 401) {
     authorized = false;
+    element('new-password').value = '';
     location.replace('/login');
     throw new Error('当前会话已失效，请重新登录。');
   }
@@ -140,86 +178,119 @@ async function request(path, {method = 'GET', action, body} = {}) {
 function syncControls() {
   const disabled = !authorized || busy;
   for (const id of ['refresh', 'logout']) element(id).disabled = disabled;
-  element('create-fields').disabled = disabled || !accountsLoaded;
-  for (const fields of list.querySelectorAll('fieldset')) fields.disabled = disabled;
+  const listDisabled = disabled || !accountsLoaded;
+  for (const id of ['search', 'enabled-filter', 'new-account']) element(id).disabled = listDisabled;
+  for (const button of list.querySelectorAll('button')) button.disabled = listDisabled;
+  for (const id of ['create', 'edit']) {
+    element(`${id}-fields`).disabled = disabled;
+    element(`close-${id}`).disabled = busy;
+    element(`cancel-${id}`).disabled = busy;
+    element(`submit-${id}`).disabled = disabled || (id === 'edit' && editConflict);
+  }
+  element('account-table-panel').setAttribute('aria-busy', String(busy));
 }
 
-async function operation(run) {
+async function operation(run, statusId = 'message') {
   if (busy) return;
   busy = true;
   syncControls();
   try { await run(); }
-  catch (error) { message(error.message, true); }
+  catch (error) { message(error.message, true, statusId); }
   finally { busy = false; syncControls(); }
 }
 
-function checkbox(text, checked) {
-  const label = document.createElement('label');
-  const input = document.createElement('input');
-  label.className = 'check-label';
-  input.type = 'checkbox';
-  input.checked = checked;
-  label.append(input, text);
-  return {label, input};
+function openEditor(account) {
+  if (busy || !authorized) return;
+  editing = account;
+  editConflict = false;
+  element('edit-username').textContent = account.username;
+  element('edit-enabled').checked = account.enabled;
+  element('edit-create-permission').checked = account.can_create_device;
+  message('', false, 'edit-message');
+  syncControls();
+  editDialog.showModal();
 }
 
 function accountRow(account) {
-  const row = document.createElement('li');
-  const form = document.createElement('form');
-  const fields = document.createElement('fieldset');
-  const name = document.createElement('strong');
-  const enabled = checkbox('启用账号', account.enabled);
-  const permission = checkbox('添加设备', account.can_create_device);
-  const submit = document.createElement('button');
-
-  row.className = 'account-entry';
-  fields.className = 'account-row';
+  const row = document.createElement('tr');
+  const name = document.createElement('th');
+  name.scope = 'row';
   name.textContent = account.username;
-  submit.type = 'submit';
-  submit.textContent = '保存';
-  submit.setAttribute('aria-label', `保存 ${account.username} 的设置`);
-  form.setAttribute('aria-label', `${account.username} 的账号设置`);
-  fields.append(name, enabled.label, permission.label, submit);
-  form.append(fields);
-  row.append(form);
-
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    operation(async () => {
-      message();
-      try {
-        account = await request(`${endpoint}/${encodeURIComponent(account.id)}`, {
-          method:'PUT', action:'web-account',
-          body:{
-            revision:account.revision,
-            enabled:enabled.input.checked,
-            can_create_device:permission.input.checked,
-          },
-        });
-      } catch (error) {
-        if (error.status === 409) throw new Error('账号设置已变化，请刷新列表后重新修改。');
-        throw error;
-      }
-      enabled.input.checked = account.enabled;
-      permission.input.checked = account.can_create_device;
-      message(`已保存 ${account.username} 的设置。`);
-    });
-  });
+  row.append(name);
+  const status = document.createElement('span');
+  status.className = account.enabled ? 'account-state is-enabled' : 'account-state';
+  status.textContent = account.enabled ? '已启用' : '已禁用';
+  row.insertCell().append(status);
+  const permission = document.createElement('span');
+  permission.className = account.can_create_device ? 'account-permission' : 'muted';
+  permission.textContent = account.can_create_device ? '添加设备' : '未授权';
+  row.insertCell().append(permission);
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'account-row-action quiet';
+  edit.dataset.accountId = account.id;
+  edit.textContent = '编辑';
+  edit.setAttribute('aria-label', `编辑 ${account.username}`);
+  edit.setAttribute('aria-haspopup', 'dialog');
+  edit.addEventListener('click', () => openEditor(account));
+  row.insertCell().append(edit);
   return row;
 }
 
-async function loadAccounts() {
-  const accounts = await request(endpoint);
-  list.replaceChildren(...accounts.map(accountRow));
-  element('account-empty').hidden = accounts.length !== 0;
-  accountsLoaded = true;
+function renderAccounts() {
+  const query = element('search').value.trim().toLowerCase();
+  const state = element('enabled-filter').value;
+  const visible = accounts.filter(account => account.username.toLowerCase().includes(query)
+    && (state === 'all' || account.enabled === (state === 'enabled')));
+  list.replaceChildren(...visible.map(accountRow));
+  element('account-empty').hidden = !accountsLoaded || visible.length > 0;
+  element('account-empty-message').textContent = accounts.length
+    ? '没有符合筛选条件的 Web 账号。'
+    : '暂无 Web 账号。';
+  element('account-count').hidden = !accountsLoaded;
+  element('account-count').textContent = visible.length === accounts.length
+    ? `共 ${accounts.length} 个账号`
+    : `显示 ${visible.length} 个，共 ${accounts.length} 个账号`;
+  syncControls();
 }
 
-element('create-form').addEventListener('submit', event => {
+async function loadAccounts() {
+  accounts = await request(endpoint);
+  accountsLoaded = true;
+  renderAccounts();
+}
+
+element('search').addEventListener('input', renderAccounts);
+element('enabled-filter').addEventListener('change', renderAccounts);
+element('new-account').addEventListener('click', () => {
+  if (busy || !authorized || !accountsLoaded) return;
+  element('create-form').reset();
+  message('', false, 'create-message');
+  createDialog.showModal();
+});
+
+for (const [id, dialog] of [['create', createDialog], ['edit', editDialog]]) {
+  const close = () => {
+    if (busy) return;
+    if (id === 'create') element('create-form').reset();
+    dialog.close();
+  };
+  element(`close-${id}`).addEventListener('click', close);
+  element(`cancel-${id}`).addEventListener('click', close);
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    close();
+  });
+}
+editDialog.addEventListener('close', () => {
+  if (!editDialog.open) editing = null;
+});
+
+element('create-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!authorized || !accountsLoaded) return;
-  operation(async () => {
-    message();
+  if (!authorized || !createDialog.open) return;
+  await operation(async () => {
+    message('', false, 'create-message');
     const username = element('new-username').value.trim();
     if (!username) throw new Error('请填写用户名。');
     const account = await request(endpoint, {
@@ -231,10 +302,46 @@ element('create-form').addEventListener('submit', event => {
       },
     });
     event.target.reset();
-    list.append(accountRow(account));
-    element('account-empty').hidden = true;
+    createDialog.close();
+    accounts = [...accounts, account].sort((left, right) => left.username.localeCompare(right.username));
+    renderAccounts();
     message(`已添加 Web 账号 ${account.username}。`);
-  });
+  }, 'create-message');
+  if (!createDialog.open) element('new-account').focus();
+});
+
+element('edit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!authorized || !editDialog.open || !editing || editConflict) return;
+  const editingId = editing.id;
+  await operation(async () => {
+    message('', false, 'edit-message');
+    let account;
+    try {
+      account = await request(`${endpoint}/${encodeURIComponent(editingId)}`, {
+        method:'PUT', action:'web-account',
+        body:{
+          revision:editing.revision,
+          enabled:element('edit-enabled').checked,
+          can_create_device:element('edit-create-permission').checked,
+        },
+      });
+    } catch (error) {
+      if (error.status === 409) {
+        editConflict = true;
+        throw new Error('账号设置已被更新。请关闭弹窗，刷新列表后重新编辑。');
+      }
+      throw error;
+    }
+    accounts = accounts.map(current => current.id === account.id ? account : current);
+    editDialog.close();
+    renderAccounts();
+    message(`已保存 ${account.username} 的设置。`);
+  }, 'edit-message');
+  if (!editDialog.open) {
+    const target = [...list.querySelectorAll('button')].find(button => button.dataset.accountId === editingId);
+    (target || element('search')).focus();
+  }
 });
 
 element('refresh').addEventListener('click', () => operation(async () => {
@@ -246,6 +353,9 @@ element('logout').addEventListener('click', () => operation(async () => {
   location.replace('/login');
 }));
 window.addEventListener('pagehide', () => { element('new-password').value = ''; });
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload();
+});
 
 operation(async () => {
   const user = await request('/api/v1/auth/me');

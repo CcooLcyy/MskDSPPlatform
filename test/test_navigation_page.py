@@ -11,16 +11,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NavigationParser(HTMLParser):
-    def __init__(self):
+    def __init__(self, navigation_class='app-nav'):
         super().__init__()
+        self.navigation_class = navigation_class
+        self.label = None
         self.in_navigation = False
         self.current = None
         self.links = []
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
-        if tag == 'nav' and 'app-nav' in values.get('class', '').split():
+        if tag == 'nav' and self.navigation_class in values.get('class', '').split():
             self.in_navigation = True
+            self.label = values.get('aria-label')
         if tag == 'a' and self.in_navigation:
             self.current = {'href': values.get('href'), 'current': values.get('aria-current'), 'text': ''}
 
@@ -40,14 +43,35 @@ class NavigationParser(HTMLParser):
 class NavigationPageTests(unittest.TestCase):
     def test_management_navigation_matches_routes(self):
         expected = [('/modbus-templates', '点表工作台'), ('/software', '软件管理'), ('/accounts', '账号管理'), ('/devices', '设备管理'), ('/update', '平台维护')]
-        for filename, route in [('modbus-templates.html', '/modbus-templates'), ('software.html', '/software'), ('update.html', '/update'), ('accounts.html', '/accounts'), ('devices.html', '/devices')]:
+        pages = [
+            ('modbus-templates.html', '/modbus-templates', 'page'),
+            ('software.html', '/software', 'page'),
+            ('update.html', '/update', 'page'),
+            ('accounts.html', '/accounts', 'page'),
+            ('web-accounts.html', '/accounts', 'location'),
+            ('devices.html', '/devices', 'page'),
+        ]
+        for filename, route, current in pages:
             with self.subTest(page=filename):
                 parser = NavigationParser()
                 page = (ROOT / 'web' / filename).read_text(encoding='utf-8')
                 parser.feed(page)
                 self.assertEqual([(link['href'], link['text']) for link in parser.links], expected)
-                self.assertEqual([link['href'] for link in parser.links if link['current'] == 'page'], [route])
+                self.assertEqual([(link['href'], link['current']) for link in parser.links if link['current']], [(route, current)])
                 self.assertNotIn('class="app-sidebar"', page)
+
+    def test_account_pages_expose_tabs_table_and_dialog(self):
+        expected = [('/accounts', '上位机账号'), ('/web-accounts', 'Web 账号')]
+        for filename, route in [('accounts.html', '/accounts'), ('web-accounts.html', '/web-accounts')]:
+            with self.subTest(page=filename):
+                page = (ROOT / 'web' / filename).read_text(encoding='utf-8')
+                tabs = NavigationParser('account-tabs')
+                tabs.feed(page)
+                self.assertEqual(tabs.label, '账号类型')
+                self.assertEqual([(link['href'], link['text']) for link in tabs.links], expected)
+                self.assertEqual([link['href'] for link in tabs.links if link['current'] == 'page'], [route])
+                self.assertRegex(page, r'<table\b[^>]+class="[^"]*\baccount-table\b')
+                self.assertRegex(page, r'<dialog\b[^>]+class="[^"]*\baccount-dialog\b')
 
 
 HARNESS = r"""

@@ -42,24 +42,20 @@
   <title>MskDSPPlatform · 账号管理</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    #message { margin-bottom: 16px; overflow-wrap: anywhere; }
-    .account-workbench { display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.8fr); gap: 18px; align-items: start; }
-    .account-filters { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 10px; }
-    #account-list { display: grid; gap: 8px; padding: 0; margin: 16px 0 0; list-style: none; max-height: 65vh; overflow: auto; }
-    .account-card { display: grid; width: 100%; gap: 5px; text-align: left; overflow-wrap: anywhere; padding: 12px; }
-    .account-card[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
-    .account-card span { color: var(--muted); font-size: 12px; font-weight: 400; }
+    #message { margin: 0 0 12px; overflow-wrap: anywhere; }
+    #list-empty { margin: 0; padding: 20px; text-align: center; color: var(--muted); }
     #draft-status { font-size: 12px; color: var(--warning); }
-    .account-editor .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .account-editor .actions { margin-top: 18px; }
+    #account-dialog[open] { display: flex; flex-direction: column; }
+    #account-dialog-body { overflow-y: auto; }
+    #editor-message { position: sticky; top: 0; z-index: 1; margin-bottom: 12px; overflow-wrap: anywhere; }
+    #editor-message:not(.error) { padding: 8px 12px; background: var(--notice); }
+    .account-dialog .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .account-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; padding-top: 16px; margin: 18px 0 0; border-top: 1px solid var(--border); }
     .account-facts dt { color: var(--muted); font-size: 12px; }
     .account-facts dd { margin: 3px 0 0; overflow-wrap: anywhere; }
-    #password-form { border-top: 1px solid var(--border); }
+    #password-form { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 16px; }
     #password-form h3 { margin-bottom: 12px; }
-    .empty-copy { padding: 24px 0; color: var(--muted); font-size: 13px; }
-    @media (max-width: 760px) { .account-workbench { grid-template-columns: minmax(0, 1fr); } #account-list { max-height: 260px; } }
-    @media (max-width: 430px) { .account-editor .form-grid, .account-facts, .account-filters { grid-template-columns: 1fr; } }
+    @media (max-width: 430px) { .account-dialog .form-grid, .account-facts { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -70,21 +66,41 @@
       <div class="account-actions"><label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><span id="username">正在确认</span><button id="logout" class="quiet" type="button" disabled>退出登录</button></div>
     </header>
     <main class="page-content">
-      <div class="page-heading"><div><h1>账号管理</h1><p class="page-summary">添加供上位机登录平台的账号，分配上位机角色，管理账号状态和密码。</p></div><div class="page-actions"><a href="/web-accounts">Web 账号</a><button id="refresh" type="button" disabled>刷新列表</button><button id="new-account" class="primary" type="button" disabled>＋ 添加账号</button></div></div>
+      <div class="page-heading"><h1>账号管理</h1></div>
+      <nav class="account-tabs" aria-label="账号类型">
+        <a href="/accounts" aria-current="page">上位机账号</a>
+        <a href="/web-accounts">Web 账号</a>
+      </nav>
+      <div class="account-toolbar">
+        <div class="account-filters">
+          <label for="search">搜索<input id="search" type="search" placeholder="用户名或显示名"></label>
+          <label for="enabled-filter">账号状态<select id="enabled-filter"><option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已禁用</option></select></label>
+        </div>
+        <div class="page-actions">
+          <button id="refresh" type="button" disabled>刷新列表</button>
+          <button id="new-account" class="primary" type="button" aria-haspopup="dialog" disabled>添加上位机账号</button>
+        </div>
+      </div>
       <div id="message" class="status-banner" role="status" aria-live="polite">正在确认管理员身份…</div>
-      <div class="account-workbench">
-        <section class="panel" aria-labelledby="list-title">
-          <div class="panel-heading"><h2 id="list-title">上位机登录账号</h2><span id="account-count" class="badge">—</span></div>
-          <div class="panel-body">
-            <div class="account-filters"><label for="search">搜索<input id="search" type="search" placeholder="用户名或显示名"></label><label for="enabled-filter">账号状态<select id="enabled-filter"><option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已禁用</option></select></label></div>
-            <ul id="account-list"></ul><p id="list-empty" class="empty-copy" hidden>暂无账号，点击“添加账号”开始。</p>
-          </div>
-        </section>
-        <section class="panel account-editor" aria-labelledby="editor-title">
-          <div class="panel-heading"><h2 id="editor-title">选择一个账号</h2><span id="draft-status" role="status"></span></div>
-          <div id="editor-empty" class="empty-state"><strong>管理上位机登录账号</strong><span>从左侧选择账号，或添加一个新账号。</span></div>
+      <section class="panel account-table-panel" aria-label="上位机账号">
+        <div class="account-table-scroll" tabindex="0" role="region" aria-label="上位机账号列表">
+          <table class="account-table">
+            <thead><tr><th scope="col">显示名</th><th scope="col">用户名</th><th scope="col">上位机角色</th><th scope="col">账号状态</th><th scope="col">在线连接</th><th scope="col">操作</th></tr></thead>
+            <tbody id="account-list"></tbody>
+          </table>
+        </div>
+        <p id="list-empty" hidden></p>
+        <div id="account-count" class="account-list-footer" role="status" aria-live="polite" hidden></div>
+      </section>
+      <dialog id="account-dialog" class="account-dialog" aria-labelledby="editor-title">
+        <div class="account-dialog-header">
+          <div><h2 id="editor-title">编辑上位机账号</h2><span id="draft-status" role="status"></span></div>
+          <button id="close-account-dialog" class="account-dialog-close quiet" type="button">关闭</button>
+        </div>
+        <div id="account-dialog-body" class="account-dialog-body">
+          <div id="editor-message" class="status-banner" role="status" aria-live="polite" hidden></div>
           <form id="account-form" hidden autocomplete="off">
-            <fieldset id="editor-fields" class="panel-body" disabled>
+            <fieldset id="editor-fields" disabled>
               <div class="form-grid">
                 <label for="account-username">用户名<input id="account-username" name="account-username" required maxlength="64" pattern="[A-Za-z0-9_.\-]{3,64}" autocomplete="off" placeholder="例如：station01"></label>
                 <label for="display-name">显示名<input id="display-name" name="display-name" maxlength="128" placeholder="留空时使用用户名"></label>
@@ -95,7 +111,7 @@
               </div>
               <p class="hint">这里分配的是上位机角色；管理员自动拥有全部设备的访问和控制权限，运维人员仅可访问明确授权的设备。“管理员”不授予平台 Web 管理权限。</p>
               <p id="create-hint" class="hint">用户名为 3～64 位英文字母、数字或 _ . -，创建后不可修改。密码为 8～128 字节；显示名最多 128 字节。</p>
-              <div class="actions"><button id="save-account" class="primary" type="submit">保存修改</button><button id="discard" type="button">放弃修改并重新读取</button><button id="delete-account" class="danger" type="button" hidden>删除账号</button></div>
+              <div class="account-dialog-actions"><button id="save-account" class="primary" type="submit">保存修改</button><button id="discard" type="button">放弃修改并重新读取</button><button id="delete-account" class="danger" type="button" hidden>删除账号</button></div>
               <p id="delete-hint" class="hint" hidden>删除账号不可恢复，并将断开已有连接。有未保存修改时，请先保存或放弃修改。</p>
               <dl id="account-facts" class="account-facts" hidden>
                 <div><dt>在线连接数</dt><dd id="account-connections">—</dd></div><div><dt>最后登录</dt><dd id="account-last-login">—</dd></div>
@@ -104,16 +120,15 @@
             </fieldset>
           </form>
           <form id="password-form" hidden autocomplete="off">
-            <fieldset id="password-fields" class="panel-body" disabled>
+            <fieldset id="password-fields" disabled>
               <h3>重置密码</h3>
               <div class="form-grid"><label for="reset-password">新密码<input id="reset-password" name="reset-password" type="password" required autocomplete="new-password"></label><label for="reset-confirm">确认新密码<input id="reset-confirm" name="reset-confirm" type="password" required autocomplete="new-password"></label></div>
               <p class="hint">密码为 8～128 字节，中文通常每字占 3 字节。重置后原密码和已有登录会话失效，需要重新登录。</p>
-              <div class="actions"><button id="reset-submit" class="danger" type="submit">重置密码</button></div>
+              <div class="account-dialog-actions"><button id="reset-submit" class="danger" type="submit">重置密码</button></div>
             </fieldset>
           </form>
-        </section>
-      </div>
-      <p class="hint">这些账号供上位机登录使用，没有 Web 管理权限。平台管理员账号独立管理，不显示在此列表中。</p>
+        </div>
+      </dialog>
     </main>
   </div>
   <script type="module">
@@ -143,7 +158,8 @@ function createAccountClient({fetchImpl, confirmAction = () => false, onChange =
   }
   const setDraft = record => { clearPasswords(); draft = record ? {revision:record.revision, display_name:record.display_name, enabled:record.enabled, role:record.role} : {username:'', display_name:'', role:'operator', password:'', confirm:''}; dirty = false; conflict = false; };
   const replaceAccount = record => { accounts = accounts.some(a => a.id === record.id) ? accounts.map(a => a.id === record.id ? record : a) : [record, ...accounts]; };
-  const mayLeave = () => (!dirty && !passwordDraft.password && !passwordDraft.confirm) || confirmAction('有未保存的修改，确定放弃并切换账号吗？');
+  const hasChanges = () => Boolean(dirty || passwordDraft.password || passwordDraft.confirm);
+  const mayLeave = () => !hasChanges() || confirmAction('有未保存的修改，确定放弃并切换账号吗？');
   const bytes = value => new TextEncoder().encode(value).length;
   function passwordError(password, confirm) {
     if (bytes(password) < 8 || bytes(password) > 128) return '密码须为 8～128 字节。';
@@ -154,7 +170,7 @@ function createAccountClient({fetchImpl, confirmAction = () => false, onChange =
   async function run(action) {
     if (busy || stopped) return;
     busy = true; error = ''; notice = ''; emit();
-    try { await action(); }
+    try { return await action(); }
     catch (problem) { if (!stopped) { error = problem.message; if (problem.revisionConflict) conflict = true; } }
     finally { busy = false; emit(); }
   }
@@ -179,7 +195,19 @@ function createAccountClient({fetchImpl, confirmAction = () => false, onChange =
     async select(id) {
       if (busy || stopped || !username || selected?.id === id || !mayLeave()) return;
       clearPasswords(); emit();
-      await run(async () => { const record = await request(`/api/v1/accounts/${encodeURIComponent(id)}`); if (stopped) return; selected = record; creating = false; setDraft(record); replaceAccount(record); });
+      return run(async () => {
+        const record = await request(`/api/v1/accounts/${encodeURIComponent(id)}`);
+        if (stopped) return;
+        selected = record; creating = false; setDraft(record); replaceAccount(record);
+        return true;
+      });
+    },
+    closeEditor({keepFeedback = false} = {}) {
+      if (busy || stopped || !draft) return;
+      if (hasChanges() && !confirmAction('有未保存的修改，确定放弃并关闭吗？')) return;
+      clearPasswords(); selected = draft = null; dirty = creating = conflict = false;
+      if (!keepFeedback) error = notice = '';
+      emit();
     },
     edit(patch) {
       if (busy || stopped || !draft) return;
@@ -209,9 +237,10 @@ function createAccountClient({fetchImpl, confirmAction = () => false, onChange =
       if (validation) { error = validation; notice = ''; emit(); return; }
       if (!isNew && selected.enabled && !draft.enabled && !confirmAction('确定禁用这个账号吗？禁用后将断开已有连接，并阻止再次登录。')) return;
       const payload = isNew ? {username:draft.username.trim(), password:draft.password, display_name:name, role:draft.role} : {revision:draft.revision, display_name:name, enabled:draft.enabled, role:draft.role};
-      await run(async () => {
+      return run(async () => {
         const record = await request(isNew ? '/api/v1/accounts' : `/api/v1/accounts/${encodeURIComponent(selected.id)}`, isNew ? 'POST' : 'PUT', payload);
         if (stopped) return; selected = record; creating = false; replaceAccount(record); setDraft(record); notice = isNew ? '账号已添加，可用于上位机登录。' : '账号已保存。';
+        return true;
       });
     },
     async deleteAccount() {
@@ -241,43 +270,87 @@ function createAccountClient({fetchImpl, confirmAction = () => false, onChange =
 }
 // 页面渲染只使用 textContent，不将账号字段拼接为 HTML。
 const $ = id => document.getElementById(id);
-let latest, renderedDraft = '';
+const dialog = $('account-dialog');
+let latest, dialogOpenerId = '';
 const client = createAccountClient({fetchImpl:(...args) => fetch(...args), confirmAction:message => window.confirm(message), onChange:render, onUnauthorized:() => window.location.replace('/login')});
 const roleName = role => role === 'admin' ? '管理员' : role === 'operator' ? '运维人员' : '未知角色';
 const formatTime = value => value === null || value === undefined ? '尚无记录' : new Date(value).toLocaleString('zh-CN', {hour12:false});
 function renderList(state) {
   const term = $('search').value.trim().toLowerCase(), filter = $('enabled-filter').value;
   const matches = state.accounts.filter(a => `${a.username} ${a.display_name}`.toLowerCase().includes(term) && (filter === 'all' || (filter === 'enabled') === a.enabled));
-  $('account-count').textContent = `${matches.length} / ${state.accounts.length}`;
+  $('account-count').hidden = !state.username || (state.accounts.length === 0 && (state.busy || Boolean(state.error)));
+  $('account-count').textContent = matches.length === state.accounts.length
+    ? `共 ${state.accounts.length} 个账号`
+    : `显示 ${matches.length} 个，共 ${state.accounts.length} 个账号`;
   $('account-list').replaceChildren(...matches.map(account => {
-    const item = document.createElement('li'), button = document.createElement('button'), name = document.createElement('strong'), info = document.createElement('span');
-    button.type = 'button'; button.className = 'account-card'; button.disabled = state.busy || state.stopped;
-    button.setAttribute('aria-pressed', String(state.selected?.id === account.id && !state.creating));
-    name.textContent = account.display_name; info.textContent = `${account.username} · ${roleName(account.role)} · ${account.enabled ? '已启用' : '已禁用'} · ${account.online_connections} 个在线连接`;
-    button.append(name, info); button.addEventListener('click', () => client.select(account.id)); item.append(button); return item;
+    const row = document.createElement('tr');
+    const name = document.createElement('th');
+    name.scope = 'row';
+    name.textContent = account.display_name;
+    const username = document.createElement('td');
+    username.textContent = account.username;
+    const role = document.createElement('td');
+    role.textContent = roleName(account.role);
+    const status = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = account.enabled ? 'account-state is-enabled' : 'account-state';
+    badge.textContent = account.enabled ? '已启用' : '已禁用';
+    status.append(badge);
+    const connections = document.createElement('td');
+    connections.textContent = String(account.online_connections);
+    const action = document.createElement('td');
+    const button = document.createElement('button');
+    button.id = `edit-account-${account.id}`;
+    button.type = 'button';
+    button.className = 'account-row-action';
+    button.textContent = '编辑';
+    button.disabled = state.busy || state.stopped;
+    button.setAttribute('aria-label', `编辑账号 ${account.username}`);
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.addEventListener('click', async () => {
+      if (await client.select(account.id)) openEditor(button.id, 'display-name');
+      else $(button.id)?.focus();
+    });
+    action.append(button);
+    row.append(name, username, role, status, connections, action);
+    return row;
   }));
-  $('list-empty').hidden = matches.length > 0;
+  $('list-empty').hidden = matches.length > 0 || !state.username || (state.accounts.length === 0 && (state.busy || Boolean(state.error)));
   $('list-empty').textContent = state.accounts.length ? '没有匹配的账号，请调整筛选条件。' : '暂无账号，点击“添加账号”开始。';
+}
+function renderFeedback(state) {
+  const feedback = state.error || state.notice || (state.busy ? '正在处理，请稍候…' : '');
+  for (const [id, shown] of [['message', !dialog.open], ['editor-message', dialog.open]]) {
+    const banner = $(id);
+    banner.textContent = shown ? feedback : '';
+    banner.hidden = !shown || !feedback;
+    banner.classList.toggle('error', Boolean(state.error));
+  }
+}
+function openEditor(openerId, fieldId) {
+  if (dialog.open || latest.busy || latest.stopped) return;
+  dialogOpenerId = openerId;
+  dialog.showModal();
+  $('account-dialog-body').scrollTop = 0;
+  $(fieldId).focus();
+  renderFeedback(latest);
 }
 function render(state) {
   latest = state;
   $('username').textContent = state.username || (state.stopped ? '未登录' : '正在确认');
   for (const id of ['logout','refresh','new-account']) $(id).disabled = state.busy || state.stopped || !state.username;
-  $('message').textContent = state.error || state.notice || (state.busy ? '正在处理，请稍候…' : '请选择账号或添加新账号。');
-  $('message').classList.toggle('error', Boolean(state.error));
   renderList(state);
   const active = Boolean(state.draft), record = state.selected;
-  $('editor-empty').hidden = active; $('account-form').hidden = !active;
+  $('account-form').hidden = !active;
   $('account-form').setAttribute('aria-busy', String(state.busy));
   $('editor-fields').disabled = state.busy || state.stopped;
-  $('editor-title').textContent = state.creating ? '添加账号' : record?.display_name || '选择一个账号';
+  $('close-account-dialog').disabled = state.busy || state.stopped;
+  $('editor-title').textContent = state.creating ? '添加上位机账号' : '编辑上位机账号';
   $('draft-status').textContent = state.conflict ? '记录已变化，请重新读取' : state.dirty || state.passwordDraft.password || state.passwordDraft.confirm ? '有未保存的修改' : '';
-  const draftKey = JSON.stringify([record?.id, state.draft]);
-  if (draftKey !== renderedDraft) {
-    renderedDraft = draftKey;
-    $('account-username').value = state.creating ? state.draft?.username || '' : record?.username || '';
-    $('display-name').value = state.draft?.display_name || ''; $('account-role').value = state.draft?.role || 'operator'; $('account-enabled').checked = state.draft?.enabled ?? true;
-  }
+  $('account-username').value = state.creating ? state.draft?.username || '' : record?.username || '';
+  $('display-name').value = state.draft?.display_name || '';
+  $('account-role').value = state.draft?.role || 'operator';
+  $('account-enabled').checked = state.draft?.enabled ?? true;
   $('create-password').value = state.creating ? state.draft?.password || '' : '';
   $('create-confirm').value = state.creating ? state.draft?.confirm || '' : '';
   $('reset-password').value = state.passwordDraft.password; $('reset-confirm').value = state.passwordDraft.confirm;
@@ -285,6 +358,7 @@ function render(state) {
   for (const id of ['create-password-label','create-confirm-label','create-hint']) $(id).hidden = !state.creating;
   $('create-password').required = state.creating; $('create-confirm').required = state.creating;
   $('enabled-label').hidden = state.creating;
+  $('discard').hidden = state.creating;
   $('save-account').textContent = state.creating ? '添加账号' : '保存修改';
   $('save-account').disabled = state.conflict || (!state.creating && !state.dirty);
   $('delete-account').hidden = !record || state.creating;
@@ -297,15 +371,32 @@ function render(state) {
     $('account-connections').textContent = String(record.online_connections); $('account-last-login').textContent = formatTime(record.last_login_at);
     $('account-created').textContent = formatTime(record.created_at); $('account-updated').textContent = formatTime(record.updated_at);
   }
+  if (dialog.open && !active && (!state.busy || state.stopped)) {
+    dialog.close();
+    ($(dialogOpenerId) || $('new-account')).focus();
+    dialogOpenerId = '';
+  }
+  renderFeedback(state);
 }
-$('new-account').addEventListener('click', () => { client.newAccount(); if (latest.creating) $('account-username').focus(); });
+$('new-account').addEventListener('click', () => {
+  client.newAccount();
+  if (latest.creating) openEditor('new-account', 'account-username');
+});
+$('close-account-dialog').addEventListener('click', () => client.closeEditor());
+dialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  client.closeEditor();
+});
 $('refresh').addEventListener('click', () => client.refresh());
 $('search').addEventListener('input', () => renderList(latest)); $('enabled-filter').addEventListener('change', () => renderList(latest));
 for (const [id, field] of [['account-username','username'],['display-name','display_name'],['create-password','password'],['create-confirm','confirm']]) $(id).addEventListener('input', () => client.edit({[field]:$(id).value}));
 $('account-role').addEventListener('change', () => client.edit({role:$('account-role').value}));
 $('account-enabled').addEventListener('change', () => client.edit({enabled:$('account-enabled').checked}));
 for (const [id, field] of [['reset-password','password'],['reset-confirm','confirm']]) $(id).addEventListener('input', () => client.editPassword({[field]:$(id).value}));
-$('account-form').addEventListener('submit', event => { event.preventDefault(); client.save(); });
+$('account-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (await client.save()) client.closeEditor({keepFeedback: true});
+});
 $('password-form').addEventListener('submit', event => { event.preventDefault(); client.resetPassword(); });
 $('discard').addEventListener('click', () => client.discard());
 $('delete-account').addEventListener('click', () => client.deleteAccount());

@@ -99,9 +99,10 @@ assert.match(client.snapshot().error, /已删除.*列表刷新失败/);
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const elements = new Map();
 function element(id='') {
-  return {id,value:id==='enabled-filter'?'all':'',hidden:false,disabled:false,listeners:{},children:[],
+  return {id,value:id==='enabled-filter'?'all':'',hidden:false,disabled:false,open:false,listeners:{},children:[],
     classList:{toggle(){}},setAttribute(){},focus(){},append(...items){this.children.push(...items);},
-    replaceChildren(...items){this.children=items;},addEventListener(event,handler){this.listeners[event]=handler;}};
+    replaceChildren(...items){this.children=items;},addEventListener(event,handler){this.listeners[event]=handler;},
+    showModal(){this.open=true;},close(){this.open=false;}};
 }
 for (const match of PAGE.matchAll(/id="([^"]+)"/g)) elements.set(match[1],element(match[1]));
 const record={id:'old-id',username:'field',display_name:'现场账号',role:'operator',enabled:true,revision:7};
@@ -119,13 +120,28 @@ vm.runInContext(SOURCE+'\nthis.api=client;',context);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await flush();
+  const dialog=elements.get('account-dialog');
+  elements.get('new-account').listeners.click();
+  assert.equal(dialog.open,true);
+  assert.equal(elements.get('editor-title').textContent,'添加上位机账号');
+  const password=elements.get('create-password');
+  password.value='example-password'; password.listeners.input();
+  dialog.listeners.cancel({preventDefault(){}});
+  assert.equal(dialog.open,true); assert.equal(password.value,'example-password');
+  confirmResult=true; elements.get('close-account-dialog').listeners.click();
+  assert.equal(dialog.open,false); assert.equal(password.value,'');
+  confirmResult=false;
   const remove=elements.get('delete-account'); assert.equal(remove.hidden,true);
-  await context.api.select(record.id); assert.equal(remove.hidden,false); assert.equal(remove.disabled,false);
+  const firstRow=elements.get('account-list').children[0];
+  await firstRow.children.at(-1).children[0].listeners.click();
+  assert.equal(dialog.open,true);
+  assert.equal(remove.hidden,false); assert.equal(remove.disabled,false);
   elements.get('display-name').value='未保存'; elements.get('display-name').listeners.input();
   assert.equal(remove.disabled,true); confirmResult=true; await context.api.discard(); assert.equal(remove.disabled,false); confirmResult=false;
   await remove.listeners.click(); assert.equal(writes,0); assert.equal(remove.hidden,false);
   confirmResult=true; await remove.listeners.click(); assert.equal(writes,1);
   assert.equal(remove.hidden,true); assert.equal(elements.get('account-form').hidden,true);
+  assert.equal(dialog.open,false);
   assert.match(elements.get('message').textContent,/已永久删除/);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
