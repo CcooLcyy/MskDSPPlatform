@@ -42,7 +42,8 @@
 .device-view-count { margin-inline-start: 5px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .device-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
 .device-toolbar input { width: min(100%, 260px); }
-.device-toolbar select { width: min(100%, 240px); text-overflow: ellipsis; }
+.region-filters { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.region-filters select { width: min(100%, 132px); text-overflow: ellipsis; }
 #region-list-unavailable { margin: 0 14px 12px; }
 .device-table tbody tr:hover { background: var(--subtle); }
 .device-table tbody tr.is-selected { background: var(--selected); }
@@ -106,7 +107,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .device-editor { position: static; max-height: none; overflow: visible; border-inline-start: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 }
 @media (max-width: 600px) {
-  .device-toolbar :is(input, select) { width: 100%; }
+  .device-toolbar input, .region-filters { width: 100%; }
+  .region-filters select { flex: 1 1 100px; }
   .device-table thead { display: none; }
   .device-table tbody { display: block; }
   .device-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -140,7 +142,11 @@ body:has(dialog[open]) { overflow: hidden; }
   </div>
   <div class="device-toolbar">
     <input id="device-search" type="search" placeholder="搜索设备名称或 ID" aria-label="搜索设备名称或 ID">
-    <select id="region-filter" aria-label="筛选地区"><option value="[]">全部地区</option><option value="null">未归类</option></select>
+    <div class="region-filters" role="group" aria-label="地区筛选">
+      <select id="filter-province" aria-label="筛选省份"><option value="">全部省份</option><option value="__unassigned__">未归类</option></select>
+      <select id="filter-city" aria-label="筛选城市" disabled><option value="">全部城市</option></select>
+      <select id="filter-district" aria-label="筛选区县" disabled><option value="">全部区县</option></select>
+    </div>
     <button id="open-batch" type="button" hidden>批量归类</button>
   </div>
   <p id="region-list-unavailable" class="hint" hidden>地区目录暂不可用。刷新列表可重试。</p>
@@ -232,11 +238,12 @@ body:has(dialog[open]) { overflow: hidden; }
 const $=id=>document.getElementById(id);let devices=[],selected=null,busy=false,busyEditorInputs=null;
 const regionEndpoint='/api/v1/device-regions';
 const unassignedRegion='__unassigned__';
+const regionFilters=[['filter-province','全部省份'],['filter-city','全部城市'],['filter-district','全部区县']];
 const checkedDevices=new Set();
 const statusLabels={online:'在线',offline:'离线',disabled:'已禁用'};
 const statusViews=['all',...Object.keys(statusLabels)];
 const rowControls=new Map();
-let regionCatalog=null,regionPath=[],statusView='all',savedGrants='[]';
+let regionCatalog=null,regionTree=new Map(),regionPath=[],statusView='all',savedGrants='[]';
 let editorOrigin=null,focusAfterOperation=null,leaving=false;
 function message(text,error=false){for(const id of ['message',...($('editor').hidden?[]:['editor-message'])]){$(id).textContent=text;$(id).className=error?'status-banner error':'status-banner';}}
 function clearCredential(){for(const id of ['credential-name','credential-id','credential'])$(id).value='';$('credential').type='password';$('credential-panel').hidden=true;}
@@ -348,7 +355,7 @@ async function operation(fn){
   if(busy)return;
   const previousFocus=document.activeElement;
   busy=true;busyEditorInputs=new Map();lockEditorInputs();document.querySelectorAll('button').forEach(b=>b.disabled=true);
-  for(const id of ['device-search','region-filter'])$(id).disabled=true;
+  $('device-search').disabled=true;syncRegionFilterAvailability();
   for(const controls of rowControls.values())controls.checkbox.disabled=true;
   for(const prefix of ['create','edit','batch'])$(`${prefix}-region`).disabled=true;
   try{await fn();}
@@ -359,9 +366,9 @@ async function operation(fn){
   finally{
     for(const[input,disabled]of busyEditorInputs)input.disabled=disabled;
     for(const prefix of ['create','edit','batch'])$(`${prefix}-region`).disabled=false;
-    for(const id of ['device-search','region-filter'])$(id).disabled=false;
+    $('device-search').disabled=false;
     for(const controls of rowControls.values())controls.checkbox.disabled=!regionCatalog;
-    busyEditorInputs=null;busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);
+    busyEditorInputs=null;busy=false;syncRegionFilterAvailability();document.querySelectorAll('button').forEach(b=>b.disabled=false);
     if(focusAfterOperation)focusAfterOperation.focus();
     else if(document.activeElement===document.body&&previousFocus?.isConnected)previousFocus.focus();
     focusAfterOperation=null;
@@ -373,27 +380,40 @@ function matchesRegion(device){
   const parts=regionParts(device.region);
   return regionPath.every((name,index)=>name===parts[index]);
 }
-function appendRegionChoices(choices,nodes,parentPath){
-  for(const [name,children] of [...nodes].sort(([left],[right])=>left.localeCompare(right,'zh-CN'))){
-    const path=[...parentPath,name];
-    choices.push([JSON.stringify(path),path.join(' / ')]);
-    appendRegionChoices(choices,children,path);
+function syncRegionFilterAvailability(){
+  for(const [index,[id]] of regionFilters.entries()){
+    const select=$(id);
+    select.disabled=busy||(index>0&&select.children.length<=1);
   }
 }
+function renderRegionFilter(){
+  let children=regionTree;
+  const validPath=[];
+  for(const [index,[id,allLabel]] of regionFilters.entries()){
+    const names=[...children.keys()].sort((left,right)=>left.localeCompare(right,'zh-CN'));
+    const options=[['',allLabel]];
+    if(index===0)options.push([unassignedRegion,'未归类']);
+    options.push(...names.map(name=>[name,name]));
+    const selected=regionPath?.[index];
+    let value=children.has(selected)?selected:'';
+    if(index===0&&regionPath===null)value=unassignedRegion;
+    setRegionOptions($(id),options,value);
+    if(children.has(value))validPath.push(value);
+    children=children.get(value)??new Map();
+  }
+  if(regionPath!==null)regionPath=validPath;
+  syncRegionFilterAvailability();
+}
 function rebuildRegionFilter(){
-  const nodes=new Map();
+  regionTree=new Map();
   for(const device of devices){
-    let level=nodes;
+    let level=regionTree;
     for(const name of regionParts(device.region)){
       if(!level.has(name))level.set(name,new Map());
       level=level.get(name);
     }
   }
-  const choices=[['[]','全部地区'],['null','未归类']];
-  appendRegionChoices(choices,nodes,[]);
-  const available=new Set(choices.map(([key])=>key));
-  while(regionPath?.length&&!available.has(JSON.stringify(regionPath)))regionPath=regionPath.slice(0,-1);
-  setRegionOptions($('region-filter'),choices,JSON.stringify(regionPath));
+  renderRegionFilter();
 }
 function updateBatchButton(){
   $('open-batch').hidden=checkedDevices.size===0;
@@ -535,7 +555,14 @@ function hasDraft(){
 function confirmDiscardDraft(){return !hasDraft()||confirm('设备设置有未保存的修改，放弃这些修改？');}
 function requestCloseEditor(){if(!busy&&confirmDiscardDraft())closeEditor();}
 for(const view of statusViews)$(`view-${view}`).addEventListener('click',()=>{if(!busy){statusView=view;render();}});
-$('region-filter').addEventListener('change',()=>{if(!busy){regionPath=JSON.parse($('region-filter').value);render();}});
+for(const [index,[id]] of regionFilters.entries())$(id).addEventListener('change',()=>{
+  if(busy)return;
+  const value=$(id).value;
+  const parents=regionPath?.slice(0,index)??[];
+  if(value===unassignedRegion)regionPath=null;
+  else regionPath=value?[...parents,value]:parents;
+  renderRegionFilter();render();
+});
 for(const section of ['info','access'])$(`editor-${section}-tab`).addEventListener('click',()=>{if(!busy)showEditorSection(section);});
 $('open-create').addEventListener('click',()=>{if(busy)return;$('create-form').reset();createRegion.set(null);$('create-error').textContent='';$('create-dialog').showModal();});
 for(const id of ['cancel-create','close-create'])$(id).addEventListener('click',()=>{if(!busy)$('create-dialog').close();});
@@ -569,7 +596,7 @@ $('device-search').addEventListener('input',()=>{if(!busy)render();});
 $('close-editor').addEventListener('click',requestCloseEditor);
 window.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||$('editor').hidden||$('create-dialog').open||$('batch-dialog').open)return;
-  if(event.target===$('device-search')||event.target===$('region-filter'))return;
+  if(event.target===$('device-search')||regionFilters.some(([id])=>event.target===$(id)))return;
   event.preventDefault();requestCloseEditor();
 });
 window.addEventListener('beforeunload',event=>{
