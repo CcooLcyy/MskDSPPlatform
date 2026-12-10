@@ -35,45 +35,35 @@
   </script><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="/assets/platform.css"><style>
 #message, #create-error, #batch-error { overflow-wrap: anywhere; }
 #message:empty { display: none; }
-.page-content { padding-top: 32px; }
-.page-heading { align-items: center; margin-bottom: 24px; }
-.panel { margin-bottom: 20px; overflow: hidden; }
-.panel-body { padding: 24px; }
 .panel-body > p { color: var(--muted); }
-.device-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
-.region-filter { padding: 16px; }
-.region-filter h2 { margin: 0 0 10px; font-size: 16px; }
+.region-filter { padding: 11px 9px; }
+.region-filter h2 { margin: 0 4px 8px; font-size: 14px; }
 .region-navigation { max-height: 32rem; overflow: auto; }
 .region-navigation ul { list-style: none; padding: 0; margin: 0; }
 .region-navigation li ul { margin-left: 12px; padding-left: 4px; border-left: 1px solid var(--border); }
-.region-navigation button { width: 100%; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
+.region-navigation button { width: 100%; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; font-size: 13px; }
 .region-navigation button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--link); }
-.device-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 20px 24px; }
-.device-toolbar h2 { margin-right: 8px; overflow-wrap: anywhere; }
-.device-total { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 10px; }
-.device-filters { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.device-filters input { width: 280px; }
-.device-filters select { width: 130px; }
-.table-scroll { overflow-x: auto; }
-.device-table { width: 100%; border-collapse: collapse; text-align: left; }
-.device-table th { padding: 12px 24px; color: var(--muted); background: var(--subtle); border-block: 1px solid var(--border); font-size: 12px; font-weight: 500; }
-.device-table td { padding: 18px 24px; border-bottom: 1px solid var(--border); }
-.device-table tr:last-child td { border-bottom: 0; }
+.device-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 12px 14px; }
+.device-toolbar h2 { overflow-wrap: anywhere; }
+.device-total { color: var(--muted); font-size: 12px; font-weight: 400; margin-inline-start: 8px; }
+.device-filters { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; }
+.device-filters input { width: min(100%, 245px); }
+.device-filters select { width: auto; }
 .device-table tbody tr:hover { background: var(--subtle); }
 .device-table tbody tr.is-selected { background: var(--selected); }
 .device-table .device-select { width: 1%; padding-right: 0; }
 .device-select input { width: auto; margin: 0; }
-.device-name { min-width: 180px; max-width: 480px; overflow-wrap: anywhere; font-weight: 600; }
+.device-name { min-width: 145px; max-width: 480px; overflow-wrap: anywhere; font-weight: 600; }
 .device-region { min-width: 8em; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
 .device-id { display: flex; align-items: center; gap: 8px; }
 .device-id code { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .copy-device-id { padding: 3px 7px; font-size: 12px; font-weight: 400; }
-.device-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.device-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.device-status.online { color: var(--success); }
-.device-status.disabled { color: var(--warning); }
-.manage-device { width: 6em; color: var(--link); white-space: nowrap; }
-.device-list-footer { padding: 12px 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.device-status { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 4px; background: var(--subtle); white-space: nowrap; color: var(--muted); font-size: 11px; }
+.device-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
+.device-status.online { background: var(--success-bg); color: var(--success); }
+.device-status.online::before { background: currentColor; }
+.device-status.disabled { background: var(--danger-bg); color: var(--danger); }
+.manage-device { color: var(--link); white-space: nowrap; }
 body:has(dialog[open]) { overflow: hidden; }
 .editor-dialog { width: min(920px, calc(100% - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); overflow: hidden; }
 .editor-dialog[open] { display: flex; flex-direction: column; }
@@ -113,15 +103,11 @@ body:has(dialog[open]) { overflow: hidden; }
 .legacy-grant:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; color: var(--muted); font-size: 13px; }
 .legacy-grant button { padding: 4px 8px; font-size: inherit; }
 @media (max-width: 760px) {
-  .page-content { padding-top: 24px; }
-  .device-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .region-navigation { max-height: 15rem; }
-  .device-toolbar, .panel-body, .editor-content { padding: 18px; }
+  .editor-content { padding: 18px; }
   .editor-dialog .editor-heading { padding: 18px; }
-  .device-filters { width: 100%; margin: 0; }
   .device-filters input { flex: 1; width: 100%; }
   .device-filters select { width: 112px; }
-  .device-table th, .device-table td { padding: 14px 18px; }
   .edit-device-form { grid-template-columns: 1fr; }
   .edit-device-form .check-label { margin-top: 0; }
   .edit-device-form button { justify-self: start; }
@@ -133,7 +119,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .device-table tbody { display: block; }
   .device-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .device-table tbody tr:last-child { border-bottom: 0; }
-  .device-table td { padding: 8px 18px; border: 0; }
+  .device-table td { padding: 6px 9px; border: 0; }
   .device-table .device-select { grid-column: 1; grid-row: 1 / 4; width: auto; }
   .device-table .device-name { min-width: 0; grid-column: 2; grid-row: 1; }
   .device-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
@@ -144,14 +130,14 @@ body:has(dialog[open]) { overflow: hidden; }
   .device-id code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (max-width: 430px) { .region-pickers { grid-template-columns: 1fr; } }
-</style><title>MskDSP · 设备管理</title></head><body><div class="app-shell"><header class="app-topbar"><a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a><nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/modbus-templates">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/devices" aria-current="page">设备管理</a><a class="nav-item" href="/update">平台维护</a></nav><div class="account-actions"><label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><span id="username"></span><button id="logout" type="button">退出登录</button></div></header><main class="page-content">
+</style><title>MskDSP · 设备管理</title></head><body><div class="app-shell"><header class="app-topbar"><a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></a><nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/modbus-templates">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/devices" aria-current="page">设备管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/update">平台维护</a></nav><div class="account-actions"><label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><details class="account-menu"><summary aria-label="账号菜单"><span id="username"></span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button">退出登录</button></div></details></div></header><main class="page-content">
 <div class="page-heading">
-  <div><h1>设备管理</h1><p class="page-summary">管理现场下位机、归属地区及账号访问权限。</p></div>
+  <div><h1>设备管理</h1><p class="page-summary">管理现场下位机、归属地区和访问权限</p></div>
   <div class="page-actions"><button id="refresh" type="button">刷新列表</button><button id="open-create" class="primary" type="button">＋ 添加设备</button></div>
 </div>
 <p id="message" class="status-banner" role="status" aria-live="polite">正在加载设备…</p>
-<div class="device-layout">
-<aside class="panel region-filter" aria-labelledby="region-heading">
+<div class="workspace-split">
+<aside class="panel workspace-sidebar region-filter" aria-labelledby="region-heading">
   <h2 id="region-heading">设备地区</h2>
   <nav class="region-navigation" aria-labelledby="region-heading">
     <ul>
@@ -171,12 +157,12 @@ body:has(dialog[open]) { overflow: hidden; }
       <select id="device-status" aria-label="筛选设备状态"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="disabled">已禁用</option></select>
     </div>
   </div>
-  <div class="table-scroll"><table class="device-table" aria-label="现场设备列表">
+  <div class="table-scroll"><table class="data-table device-table" aria-label="现场设备列表">
     <thead><tr><th scope="col" class="device-select">选择</th><th scope="col">设备名称</th><th scope="col">设备 ID</th><th scope="col">归属地区</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
     <tbody id="devices"></tbody>
   </table></div>
   <div id="device-empty" class="empty-state" hidden><strong id="empty-title">暂无现场设备</strong><span id="empty-hint">点击右上角「添加设备」，接入第一台下位机。</span></div>
-  <div id="device-count" class="device-list-footer" role="status" aria-live="polite"></div>
+  <div id="device-count" class="table-footer" role="status" aria-live="polite"></div>
 </section>
 </div>
 <dialog id="create-dialog" class="create-dialog" aria-labelledby="create-title" aria-describedby="create-description">

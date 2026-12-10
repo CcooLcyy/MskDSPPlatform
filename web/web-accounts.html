@@ -42,7 +42,7 @@
   <title>MskDSPPlatform · 账号管理</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    #message { margin-bottom: 12px; overflow-wrap: anywhere; }
+    #message { margin: 0 16px 10px; overflow-wrap: anywhere; }
     #account-empty-message { text-align: center; white-space: normal; }
     #edit-username { display: block; margin-top: 7px; color: var(--text); overflow-wrap: anywhere; }
     .account-dialog-body { display: grid; gap: 12px; }
@@ -57,45 +57,49 @@
 <body>
   <div class="app-shell">
     <header class="app-topbar">
-      <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a>
+      <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></a>
       <nav class="app-nav" aria-label="平台功能">
         <a class="nav-item" href="/modbus-templates">点表工作台</a>
         <a class="nav-item" href="/software">软件管理</a>
-        <a class="nav-item" href="/accounts" aria-current="location">账号管理</a>
         <a class="nav-item" href="/devices">设备管理</a>
+        <a class="nav-item" href="/accounts" aria-current="location">账号管理</a>
         <a class="nav-item" href="/update">平台维护</a>
       </nav>
       <div class="account-actions">
-        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-        <span id="username"></span><button id="logout" class="quiet" type="button" disabled>退出登录</button>
+        <label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <details class="account-menu"><summary aria-label="账号菜单"><span id="username"></span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button" disabled>退出登录</button></div></details>
       </div>
     </header>
     <main class="page-content">
-      <div class="page-heading"><h1>账号管理</h1></div>
-      <nav class="account-tabs" aria-label="账号类型">
-        <a href="/accounts">上位机账号</a>
-        <a href="/web-accounts" aria-current="page">Web 账号</a>
-      </nav>
-      <div class="account-toolbar">
-        <div class="account-filters">
-          <label for="search">搜索<input id="search" type="search" placeholder="用户名" disabled></label>
-          <label for="enabled-filter">账号状态<select id="enabled-filter" disabled><option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已禁用</option></select></label>
-        </div>
+      <div class="page-heading">
+        <div><h1>账号管理</h1><p class="page-summary">管理账号状态、上位机角色和 Web 功能权限</p></div>
         <div class="page-actions">
           <button id="refresh" type="button" disabled>刷新列表</button>
           <button id="new-account" class="primary" type="button" aria-haspopup="dialog" disabled>添加 Web 账号</button>
         </div>
       </div>
-      <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
-      <section id="account-table-panel" class="account-table-panel panel" aria-label="Web 账号列表">
-        <div class="account-table-scroll" tabindex="0" role="region" aria-label="Web 账号列表">
-          <table class="account-table">
-            <thead><tr><th scope="col">用户名</th><th scope="col">账号状态</th><th scope="col">功能权限</th><th scope="col">操作</th></tr></thead>
-            <tbody id="account-list"></tbody>
-            <tbody id="account-empty" hidden><tr><td id="account-empty-message" class="muted" colspan="4"></td></tr></tbody>
-          </table>
+      <section class="panel account-table-panel" aria-label="账号列表">
+        <nav class="account-tabs" aria-label="账号类型">
+          <a href="/accounts">上位机账号</a>
+          <a href="/web-accounts" aria-current="page">Web 账号</a>
+        </nav>
+        <div class="account-toolbar">
+          <div class="account-filters">
+            <input id="search" type="search" aria-label="搜索账号" placeholder="用户名" disabled>
+            <select id="enabled-filter" aria-label="筛选账号状态" disabled><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已禁用</option></select>
+          </div>
         </div>
-        <div id="account-count" class="account-list-footer" role="status" aria-live="polite" hidden></div>
+        <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
+        <div id="account-table-panel">
+          <div class="table-scroll account-table-scroll" tabindex="0" role="region" aria-label="Web 账号列表">
+            <table class="data-table account-table">
+              <thead><tr><th scope="col">用户名</th><th scope="col">账号状态</th><th scope="col">功能权限</th><th scope="col">操作</th></tr></thead>
+              <tbody id="account-list"></tbody>
+              <tbody id="account-empty" hidden><tr><td id="account-empty-message" class="muted" colspan="4"></td></tr></tbody>
+            </table>
+          </div>
+          <div id="account-count" class="account-list-footer" role="status" aria-live="polite" hidden></div>
+        </div>
       </section>
     </main>
   </div>

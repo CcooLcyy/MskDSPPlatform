@@ -46,9 +46,11 @@
     .create-page .panel-body { display: grid; gap: 16px; }
     .create-page .panel-body p { margin: 0; }
     #message { margin-bottom: 16px; overflow-wrap: anywhere; }
-    .device-fields { display: grid; gap: 16px; }
+    .device-fields { display: grid; gap: 18px; }
+    .device-fields .actions { justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--border); }
     .region-pickers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
     .region-fields legend { color: var(--muted); font-size: 12px; font-weight: 500; }
+    #region-unavailable { margin-top: 7px; }
     .credential-row { display: flex; gap: 8px; margin-top: 7px; }
     .credential-row input { font-family: monospace; }
     .credential-row button { flex-shrink: 0; }
@@ -58,10 +60,10 @@
 <body>
   <div class="app-shell">
     <header class="app-topbar">
-      <span class="app-brand"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></span>
+      <span class="app-brand"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></span>
       <div class="account-actions">
-        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-        <span id="username"></span><button id="logout" class="quiet" type="button" disabled>退出登录</button>
+        <label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <details class="account-menu"><summary aria-label="账号菜单"><span id="username"></span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button" disabled>退出登录</button></div></details>
       </div>
     </header>
     <main class="page-content create-page">
@@ -69,7 +71,7 @@
       <div id="message" class="status-banner" role="status" aria-live="polite">正在确认登录状态…</div>
       <form id="create-form" class="panel panel-body">
         <fieldset id="device-fields" class="device-fields" disabled>
-          <label>设备名称<input id="create-name" name="display_name" required maxlength="128"></label>
+          <label for="create-name">设备名称<input id="create-name" name="display_name" required maxlength="128"></label>
           <fieldset class="region-fields">
             <legend>归属地区（可选）</legend>
             <div class="region-pickers">

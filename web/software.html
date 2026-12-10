@@ -38,10 +38,10 @@
   <title>MskDSPPlatform · 软件管理</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    #message { margin-bottom:14px; }
-    #software-sections { display:grid; gap:14px; min-width:0; }
-    .software-section { padding:18px 20px; min-width:0; }
-    .cleanup-panel { margin-bottom:14px; }
+    #message { margin-bottom:12px; }
+    #software-sections { display:grid; gap:9px; min-width:0; }
+    .cleanup-panel { margin-top:9px; }
+    .cleanup-body { padding:12px 14px; }
     .cleanup-panel .hint { margin:0; }
     .cleanup-controls { display:flex; flex-wrap:wrap; gap:12px 28px; margin:12px 0; }
     .cleanup-controls .actions { align-items:end; }
@@ -49,36 +49,36 @@
     .cleanup-status { margin:8px 0; }
     .cleanup-preview .package-table-wrap { max-height:320px; margin-bottom:10px; }
     .cleanup-preview thead { position:sticky; top:0; }
-    .software-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
-    .software-heading h2 { font-size:18px; margin:0; }
-    .software-heading .hint { margin:0; font-size:12px; }
+    .software-heading { display:grid; grid-template-columns:1fr 2fr; align-items:center; gap:12px; padding:12px 14px; }
+    .software-heading h2 { min-width:0; }
     .software-summary { min-width:0; font-size:12px; }
-    .recommendations { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
-    .channel-summary { padding:8px 10px; background:var(--subtle); border-radius:7px; min-width:0; }
-    .channel-summary strong { display:block; margin-bottom:4px; font-size:11px; color:var(--muted); }
-    .recommended-package { display:flex; flex-wrap:wrap; gap:4px 8px; min-width:0; line-height:1.6; }
-    .recommended-package .summary-version { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 1 80px; }
+    .recommendations, .platform-status { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .channel-summary { min-width:0; }
+    .channel-summary strong, .platform-status strong { display:block; margin-bottom:3px; color:var(--muted); font-size:11px; font-weight:550; }
+    .recommended-package { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 8px; min-width:0; }
+    .summary-version { color:var(--text); font-family:ui-monospace, Consolas, monospace; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
     .recommended-package .summary-architecture { color:var(--muted); overflow-wrap:anywhere; }
-    .platform-status { display:flex; gap:10px 24px; flex-wrap:wrap; }
     .platform-status p { margin:0; min-width:0; overflow-wrap:anywhere; }
-    .platform-status strong { color:var(--muted); font-weight:400; margin-right:8px; }
+    .platform-versions { display:grid; gap:6px; }
+    .maintenance-link { display:inline-flex; align-items:center; justify-self:start; align-self:center; padding:6px 10px; border:1px solid var(--control-border); border-radius:5px; color:var(--link); text-decoration:none; font-weight:550; }
+    .maintenance-link:hover { background:var(--subtle); border-color:var(--selected-border); }
     .software-summary .error { color:var(--danger); margin:0; }
-    .software-history { margin-top:12px; border-top:1px solid var(--border); padding-top:10px; min-width:0; }
-    .software-history > summary { cursor:pointer; font-size:12px; color:var(--link); width:fit-content; }
-    .history-content { padding-top:14px; min-width:0; }
+    .software-history { border-top:1px solid var(--border); min-width:0; }
+    .software-history > summary, .cleanup-panel > summary { align-content:center; padding:7px 14px; cursor:pointer; font-size:12px; color:var(--link); }
+    .software-history > summary .hint { margin-left:8px; }
+    .history-content { padding:8px 14px 14px; min-width:0; }
     .catalog-tools { display:flex; gap:10px; align-items:end; flex-wrap:wrap; margin-bottom:12px; }
     .catalog-tools label { width:145px; }
     .catalog-tools .version-search { flex:1; min-width:160px; max-width:260px; }
     .catalog-tools .view-picker { width:115px; }
     .catalog-count { margin:0; font-size:12px; align-self:center; }
     .package-list { display:grid; gap:12px; min-width:0; }
-    .package-table-wrap { overflow:auto; width:100%; max-width:100%; min-width:0; }
-    .package-table { width:100%; border-collapse:collapse; font-size:12px; }
-    .package-table th { text-align:left; white-space:nowrap; color:var(--muted); background:var(--subtle); padding:10px; }
-    .package-table td { padding:10px; vertical-align:top; overflow-wrap:anywhere; }
-    .package-table .version-cell { min-width:150px; max-width:300px; font-weight:600; }
+    .package-table-wrap { overflow:auto; }
+    .package-table { font-size:12px; }
+    .package-table :is(th, td) { padding:7px 10px; overflow-wrap:anywhere; }
+    .package-table .version-cell { min-width:150px; max-width:300px; font-family:ui-monospace, Consolas, monospace; font-weight:600; }
     .package-table .architecture-cell { min-width:90px; max-width:160px; }
-    .package-table .date-cell { min-width:110px; color:var(--muted); }
+    .package-table .date-cell { min-width:110px; color:var(--muted); font-variant-numeric:tabular-nums; }
     .package-table tbody + tbody { border-top:1px solid var(--border); }
     .package-table .detail-cell { padding:0 10px 10px; }
     .package-details summary,.build-group > summary { cursor:pointer; color:var(--link); font-size:12px; }
@@ -88,8 +88,9 @@
     .package-details .notes { white-space:pre-wrap; color:var(--muted); font-size:12px; }
     .channels { display:flex; flex-wrap:wrap; gap:6px; }
     .package-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-    .package-actions select { width:auto; min-width:85px; }
+    .package-actions select { width:auto; min-width:85px; padding:4px 7px; font-size:12px; }
     .package-actions button,.package-actions a { font-size:12px; }
+    .package-actions button { padding:4px 8px; }
     .package-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr)); }
     .package-card { padding:16px; overflow-wrap:anywhere; }
     .package-card h3 { font-size:16px; margin:0 0 8px; }
@@ -101,63 +102,63 @@
     .build-group[open] > summary { margin-bottom:10px; }
     .software-empty { padding:18px; color:var(--muted); font-size:12px; }
     .software-empty p { margin:0 0 6px; }
-    .software-footer { margin-top:18px; }
+    .software-footer { margin-top:12px; }
     @media(max-width:650px) {
-      .software-section { padding:15px; }
-      .software-heading { align-items:start; }
-      .recommendations { grid-template-columns:1fr; gap:6px; }
-      .channel-summary { display:grid; grid-template-columns:48px minmax(0,1fr); gap:8px; }
-      .channel-summary strong { margin:0; }
+      .software-heading { grid-template-columns:1fr; gap:8px; }
       .catalog-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
       .catalog-tools label,.catalog-tools .view-picker { width:100%; min-width:0; }
       .catalog-tools .version-search { grid-column:1 / -1; min-width:0; max-width:none; }
       .catalog-tools input,.catalog-tools select { min-width:0; }
       .catalog-count { text-align:right; }
-      .platform-status { display:grid; gap:6px; }
     }
   </style>
 </head>
 <body>
   <div class="app-shell">
     <header class="app-topbar">
-      <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a>
+      <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></a>
       <nav class="app-nav" aria-label="平台功能">
         <a class="nav-item" href="/modbus-templates">点表工作台</a>
         <a class="nav-item" href="/software" aria-current="page">软件管理</a>
-        <a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/devices">设备管理</a><a class="nav-item" href="/update">平台维护</a>
+        <a class="nav-item" href="/devices">设备管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/update">平台维护</a>
       </nav>
-        <div class="account-actions"><label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><span id="username">正在确认</span><button id="logout" class="quiet" type="button" disabled>退出登录</button></div>
+        <div class="account-actions"><label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><details class="account-menu"><summary aria-label="账号菜单"><span id="username">正在确认</span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button" disabled>退出登录</button></div></details></div>
       </header>
     <div class="app-content">
       <main class="page-content">
-        <div class="page-heading"><div><h1>软件管理</h1><p class="page-summary">分别查看上位机、下位机、测试上位机与平台软件，展开历史后管理各安装包。</p></div><button id="refresh" type="button" disabled>刷新列表</button></div>
+        <div class="page-heading">
+          <div><h1>软件管理</h1><p class="page-summary">查看发布通道与历史安装包</p></div>
+          <div class="page-actions"><button id="refresh" type="button" disabled>刷新列表</button></div>
+        </div>
         <div id="message" class="status-banner" role="status" aria-live="polite">正在读取版本…</div>
-        <section id="cleanup-panel" class="panel software-section cleanup-panel" aria-labelledby="cleanup-title" hidden>
-          <div class="software-heading"><h2 id="cleanup-title">CI 安装包清理</h2></div>
-          <p class="hint">按入库时间清理历史 CI 包，保留当前推荐及无法确认通道的包。保存保留期限后立即执行一次，之后每小时检查。</p>
-          <div class="cleanup-controls">
-            <div class="actions">
-              <label>自动清理<select id="cleanup-auto-days" disabled></select></label>
-              <button id="cleanup-save" type="button" disabled>保存设置</button>
-            </div>
-            <div class="actions">
-              <label>手动清理<select id="cleanup-manual-days" disabled></select></label>
-              <button id="cleanup-preview" type="button" disabled>预览清理</button>
-            </div>
-          </div>
-          <p id="cleanup-settings-status" class="status-banner cleanup-status" role="status" hidden></p>
-          <p id="cleanup-manual-status" class="status-banner cleanup-status" role="status" hidden></p>
-          <div id="cleanup-preview-result" class="cleanup-preview" hidden>
-            <div class="package-table-wrap">
-              <table class="package-table" aria-label="待清理的安装包">
-                <thead><tr><th scope="col">软件</th><th scope="col">版本</th><th scope="col">架构</th><th scope="col">大小</th><th scope="col">入库时间</th></tr></thead>
-                <tbody id="cleanup-preview-packages"></tbody>
-              </table>
-            </div>
-            <button id="cleanup-execute" class="danger" type="button" disabled>清理预览中的安装包</button>
-          </div>
-        </section>
         <div id="software-sections"></div>
+        <details id="cleanup-panel" class="panel cleanup-panel" hidden>
+          <summary>CI 安装包清理</summary>
+          <div class="cleanup-body">
+            <p class="hint">按入库时间清理历史 CI 包，保留当前推荐及无法确认通道的包。保存保留期限后立即执行一次，之后每小时检查。</p>
+            <div class="cleanup-controls">
+              <div class="actions">
+                <label>自动清理<select id="cleanup-auto-days" disabled></select></label>
+                <button id="cleanup-save" type="button" disabled>保存设置</button>
+              </div>
+              <div class="actions">
+                <label>手动清理<select id="cleanup-manual-days" disabled></select></label>
+                <button id="cleanup-preview" type="button" disabled>预览清理</button>
+              </div>
+            </div>
+            <p id="cleanup-settings-status" class="status-banner cleanup-status" role="status" hidden></p>
+            <p id="cleanup-manual-status" class="status-banner cleanup-status" role="status" hidden></p>
+            <div id="cleanup-preview-result" class="cleanup-preview" hidden>
+              <div class="table-scroll package-table-wrap">
+                <table class="data-table package-table" aria-label="待清理的安装包">
+                  <thead><tr><th scope="col">软件</th><th scope="col">版本</th><th scope="col">架构</th><th scope="col">大小</th><th scope="col">入库时间</th></tr></thead>
+                  <tbody id="cleanup-preview-packages"></tbody>
+                </table>
+              </div>
+              <button id="cleanup-execute" class="danger" type="button" disabled>清理预览中的安装包</button>
+            </div>
+          </div>
+        </details>
         <footer class="software-footer">平台候选包只保存历史，不公开下载，也不会自动更新。发布会切换所选通道的推荐版本；撤回仅移除当前通道引用。</footer>
         <noscript>请启用 JavaScript 以查看和管理软件版本。</noscript>
       </main>
@@ -455,13 +456,20 @@ function packageActions(pkg) {
 }
 function createSections() {
   for (const [product, name] of Object.entries(productNames)) {
-    const root = element('section', undefined, 'panel software-section');
+    const root = element('section', undefined, 'panel');
     root.id = product; root.setAttribute('aria-labelledby', `${product}-heading`);
     const heading = element('div', undefined, 'software-heading'), title = element('h2', name);
     title.id = `${product}-heading`;
-    const total = element('span', '正在读取', 'hint'); heading.append(title, total);
+    heading.append(title);
     const summary = element('div', '正在读取软件信息…', 'software-summary');
-    const history = element('details', undefined, 'software-history'), historyLabel = element('summary', '查看历史版本');
+    if (product === 'mskdsp-platform') {
+      const status = element('div', undefined, 'platform-status');
+      const update = element('a', '前往平台维护', 'maintenance-link');
+      update.href = '/update';
+      status.append(summary, update); heading.append(status);
+    } else heading.append(summary);
+    const history = element('details', undefined, 'software-history'), historyLabel = element('summary', '历史版本');
+    const total = element('span', '正在读取', 'hint'); historyLabel.append(total);
     const content = element('div', undefined, 'history-content'), tools = element('div', undefined, 'catalog-tools');
     function control(labelText, id, tag, options, className) {
       const label = element('label', labelText, className), input = element(tag); input.id = `${product}-${id}`;
@@ -478,10 +486,9 @@ function createSections() {
     const count = element('span', '正在读取', 'hint catalog-count'); count.setAttribute('role', 'status'); count.setAttribute('aria-live', 'polite');
     tools.append(clear, count);
     const list = element('div', undefined, 'package-list'), empty = element('div', undefined, 'software-empty'); empty.hidden = true;
-    content.append(tools, list, empty); history.append(historyLabel, content); root.append(heading, summary);
-    if (product === 'mskdsp-platform') { const update = element('a', '前往平台维护页'); update.href = '/update'; heading.append(update); }
-    root.append(history); $('software-sections').append(root);
-    const section = {product, root, total, summary, history, historyLabel, search, channel, architecture, view, clear, count, list, empty, listKey:'', architectureKey:''};
+    content.append(tools, list, empty); history.append(historyLabel, content); root.append(heading, history);
+    $('software-sections').append(root);
+    const section = {product, root, total, summary, history, search, channel, architecture, view, clear, count, list, empty, listKey:'', architectureKey:''};
     sections.set(product, section);
     search.addEventListener('input', () => renderHistory(section));
     for (const input of [channel, architecture, view]) input.addEventListener('change', () => renderHistory(section));
@@ -493,14 +500,14 @@ function renderRecommendations(section, records) {
   section.summary.replaceChildren();
   const grid = element('div', undefined, 'recommendations');
   for (const channel of [...releaseChannels].reverse()) {
-    const box = element('div', undefined, 'channel-summary'); box.append(element('strong', channel.toUpperCase()));
+    const box = element('div', undefined, 'channel-summary'); box.append(element('strong', `${channel.toUpperCase()} 推荐`));
     const refs = records.filter(pkg => pkg.channels.includes(channel));
     const values = element('div');
     if (!refs.length) values.append(element('span', '暂无推荐版本', 'hint'));
     for (const pkg of refs) {
       const item = element('div', undefined, 'recommended-package');
       const version = element('span', pkg.metadata.version, 'summary-version'); version.title = pkg.metadata.version;
-      item.append(element('span', pkg.metadata.platform, 'summary-architecture'), version); values.append(item);
+      item.append(version, element('span', pkg.metadata.platform, 'summary-architecture')); values.append(item);
     }
     box.append(values); grid.append(box);
   }
@@ -509,11 +516,13 @@ function renderRecommendations(section, records) {
 function renderPlatformSummary() {
   const summary = sections.get('mskdsp-platform').summary; summary.replaceChildren();
   if (platformError || !platformStatus) { summary.append(element('p', platformError || '正在读取平台更新状态…', platformError ? 'error' : 'hint')); return; }
-  const row = element('div', undefined, 'platform-status');
-  for (const [label, value] of [['当前运行版本',text(platformStatus.current_version) || '未知'],['上次检查结果',text(platformStatus.latest_version) || '暂无可用版本信息']]) {
-    const item = element('p'); item.append(element('strong', label), element('span', value)); row.append(item);
+  const versions = element('div', undefined, 'platform-versions');
+  for (const [label, version, fallback] of [['当前运行版本',platformStatus.current_version,'未知'],['上次检查结果',platformStatus.latest_version,'暂无可用版本信息']]) {
+    const item = element('p'), value = text(version);
+    item.append(element('strong', label), element('span', value || fallback, value ? 'summary-version' : 'hint'));
+    versions.append(item);
   }
-  summary.append(row);
+  summary.append(versions);
   if (!platformStatus.enabled) summary.append(element('p', '网页更新未启用；候选包仍可在历史中查看。', 'hint'));
   else if (platformStatus.state === 'error') summary.append(element('p', text(platformStatus.message) || '上次更新任务失败，请前往平台维护页查看。', 'error'));
 }
@@ -541,7 +550,7 @@ function groupPackages(records, universe = records) {
   return result;
 }
 function packageTable(records) {
-  const wrap = element('div', undefined, 'package-table-wrap'), table = element('table', undefined, 'package-table');
+  const wrap = element('div', undefined, 'table-scroll package-table-wrap'), table = element('table', undefined, 'data-table package-table');
   table.setAttribute('aria-label', '安装包历史版本');
   const head = element('thead'), header = element('tr');
   for (const label of ['版本','架构',records[0]?.metadata.product === 'mskdsp-platform' ? '状态' : '发布通道','入库时间','操作']) { const cell = element('th', label); cell.setAttribute('scope','col'); header.append(cell); }
@@ -589,7 +598,6 @@ function render() {
   for (const section of sections.values()) {
     const records = packages.filter(pkg => pkg.metadata.product === section.product);
     section.total.textContent = catalogLoaded ? `${records.length} 个安装包` : '目录尚未读取成功';
-    section.historyLabel.textContent = `历史版本${catalogLoaded ? ` · ${records.length} 个安装包` : ''}`;
     if (section.product !== 'mskdsp-platform') {
       if (catalogLoaded) renderRecommendations(section, records);
       else section.summary.textContent = '软件目录暂不可用，请刷新后重试。';

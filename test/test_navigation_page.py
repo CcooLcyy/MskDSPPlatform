@@ -42,14 +42,16 @@ class NavigationParser(HTMLParser):
 
 class NavigationPageTests(unittest.TestCase):
     def test_management_navigation_matches_routes(self):
-        expected = [('/modbus-templates', '点表工作台'), ('/software', '软件管理'), ('/accounts', '账号管理'), ('/devices', '设备管理'), ('/update', '平台维护')]
+        expected = [('/modbus-templates', '点表工作台'), ('/software', '软件管理'), ('/devices', '设备管理'), ('/accounts', '账号管理'), ('/update', '平台维护')]
         pages = [
             ('modbus-templates.html', '/modbus-templates', 'page'),
+            ('pcd-templates.html', '/modbus-templates', 'location'),
             ('software.html', '/software', 'page'),
-            ('update.html', '/update', 'page'),
+            ('devices.html', '/devices', 'page'),
             ('accounts.html', '/accounts', 'page'),
             ('web-accounts.html', '/accounts', 'location'),
-            ('devices.html', '/devices', 'page'),
+            ('update.html', '/update', 'page'),
+            ('network.html', '/update', 'location'),
         ]
         for filename, route, current in pages:
             with self.subTest(page=filename):

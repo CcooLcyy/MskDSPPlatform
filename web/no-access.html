@@ -42,22 +42,29 @@
   <title>平台访问权限</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    main { width: min(100% - 32px, 480px); margin: 12vh auto; padding: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
-    h1 { margin: 0 0 12px; font-size: 1.25rem; }
-    p { color: var(--muted); }
-    .page-actions { justify-content: space-between; }
+    .access-page { max-width: 660px; }
+    .access-page .panel { padding: clamp(18px, 4vw, 28px); }
+    .access-page .page-actions { margin-top: 18px; }
+    #error { margin: 12px 0 0; }
   </style>
 </head>
 <body>
-  <main>
-    <h1>当前账号尚未获授权</h1>
-    <p>请联系平台管理员开通添加设备权限。授权后刷新此页面即可继续。</p>
-    <div class="page-actions">
-      <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-      <button id="logout" type="button">退出登录</button>
-    </div>
-    <p id="error" role="alert" hidden></p>
-  </main>
+  <div class="app-shell">
+    <header class="app-topbar">
+      <span class="app-brand"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></span>
+      <div class="account-actions">
+        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+      </div>
+    </header>
+    <main class="page-content access-page">
+      <section class="panel" aria-labelledby="access-heading">
+        <h1 id="access-heading">当前账号尚未获授权</h1>
+        <p class="page-summary">请联系平台管理员开通添加设备权限。授权后刷新此页面即可继续。</p>
+        <div class="page-actions"><button id="logout" type="button">退出登录</button></div>
+        <p id="error" class="status-banner error" role="alert" hidden></p>
+      </section>
+    </main>
+  </div>
   <script>
     const button = document.getElementById('logout');
     const error = document.getElementById('error');

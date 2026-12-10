@@ -42,64 +42,56 @@
   <title>MskDSPPlatform · 平台登录</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    .login-screen { min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: 28px 48px 22px; }
-    .login-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    .login-wordmark { display: flex; align-items: center; gap: 11px; font-weight: 700; }
-    .login-logo { display: grid; place-items: center; width: 35px; height: 35px; border: 1px solid var(--selected-border); border-radius: 5px; color: var(--link); background: var(--notice); }
-    .login-logo svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-    .login-wordmark small { display: block; color: var(--muted); font-size: 10px; font-weight: 500; letter-spacing: .06em; }
-    .login-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: center; gap: 84px; width: min(1050px, 100%); margin: 70px auto; }
-    .login-brand h1 { margin: 12px 0 19px; font-size: 40px; line-height: 1.4; letter-spacing: -.035em; }
-    .login-brand p { max-width: 420px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.85; }
-    .login-capabilities { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
-    .login-capabilities span { padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: 12px; }
-    .login-card { padding: 32px; }
-    .login-card h2 { font-size: 23px; }
-    .login-card .login-intro { margin: 8px 0 27px; color: var(--muted); font-size: 13px; }
-    .login-field { margin-bottom: 20px; }
-    .login-card label { margin-bottom: 8px; color: var(--text); font-size: 13px; }
-    .login-card input { padding: 11px 12px; }
-    .login-card .login-remember { display: flex; align-items: center; gap: 8px; margin: 0 0 7px; cursor: pointer; }
-    .login-card .login-remember input { width: 16px; height: 16px; flex: 0 0 auto; padding: 0; margin: 0; }
-    .remember-hint { margin: 0 0 16px; color: var(--muted); font-size: 11px; }
-    .login-card button { width: 100%; margin-top: 4px; padding: 11px 14px; }
-    .login-feedback { min-height: 23px; margin: 15px 0 0; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
-    .login-card .login-footnote { margin: 16px 0 0; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
-    .login-footer { text-align: center; }
-    @media (max-width: 1100px) { .login-screen { padding: 24px; } .login-layout { gap: 38px; grid-template-columns: minmax(0, 1fr) 360px; } .login-brand h1 { font-size: 33px; } }
-    @media (max-width: 760px) { .login-screen { padding: 20px 18px; } .login-layout { grid-template-columns: 1fr; gap: 25px; max-width: 420px; margin: 40px auto; } .login-brand h1 { font-size: 26px; margin: 8px 0 10px; } .login-brand p { font-size: 13px; } .login-capabilities { display: none; } .login-card { padding: 26px; } }
-    @media (max-width: 430px) { .login-wordmark { gap: 8px; font-size: 12px; } .login-wordmark small { font-size: 9px; } .login-header .theme-control { gap: 5px; } .login-header .theme-control select { max-width: 92px; } .login-layout { margin: 32px auto; } }
+    .login-screen { min-height: 100svh; display: grid; align-items: center; padding: 24px; }
+    .login-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 820px); margin: 0 auto; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+    .login-brand { display: grid; align-content: center; justify-items: start; gap: 10px; padding: clamp(24px, 5vw, 56px); background: var(--nav-background); color: var(--nav-text); }
+    .login-brand .brand-mark { width: 38px; height: 38px; }
+    .login-brand strong { font-size: 38px; line-height: 1.15; letter-spacing: -.035em; }
+    .login-brand p { margin: 0; color: var(--nav-muted); }
+    .login-card { display: grid; align-content: center; padding: clamp(24px, 4vw, 42px); border: 0; border-radius: 0; }
+    .login-card .theme-control { justify-self: end; margin-bottom: 14px; }
+    .login-intro { margin: 6px 0 18px; color: var(--muted); font-size: 13px; }
+    .login-field { margin-bottom: 14px; }
+    .login-field label { margin-bottom: 6px; }
+    .login-remember { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .login-remember input { flex-shrink: 0; margin: 0; }
+    .remember-hint { margin: 5px 0 16px; color: var(--muted); font-size: 12px; }
+    .login-card button { width: 100%; }
+    .login-feedback { margin: 0; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+    .login-feedback:not(:empty) { margin-top: 12px; }
+    @media (max-width: 620px) {
+      .login-screen { padding: 16px; }
+      .login-layout { grid-template-columns: minmax(0, 1fr); max-width: 440px; }
+      .login-brand { grid-template-columns: auto 1fr; align-items: center; gap: 3px 12px; padding: 20px 24px; }
+      .login-brand .brand-mark { grid-row: span 2; }
+      .login-brand strong { font-size: 26px; }
+      .login-brand p { font-size: 12px; }
+    }
   </style>
 </head>
 <body>
   <div class="login-screen">
-    <header class="login-header">
-      <div class="login-wordmark"><span class="login-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17V7l8 10 8-10v10"/></svg></span><span>MskDSP<small>PLATFORM · 远程服务平台</small></span></div>
-      <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-    </header>
     <main class="login-layout">
       <div class="login-brand">
-        <span class="eyebrow">MSKDSP PLATFORM</span>
-        <h1>点表维护与软件管理，<br>在同一个工作台完成。</h1>
-        <p>维护协议点表，管理软件版本，集中处理平台更新。</p>
-        <div class="login-capabilities" aria-label="平台功能"><span>点表工作台</span><span>软件管理</span><span>平台维护</span></div>
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <strong>MskDSP</strong>
+        <p>平台管理</p>
       </div>
       <section class="login-card panel" aria-labelledby="login-heading">
-        <h2 id="login-heading">平台登录</h2>
-        <p class="login-intro">使用平台管理员账号或 Web 账号继续。</p>
+        <label class="theme-control" for="theme-select">外观<select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <h1 id="login-heading">平台登录</h1>
+        <p class="login-intro">使用平台管理员账号或 Web 账号。</p>
         <form id="login-form" method="post" action="/api/v1/auth/login">
-          <div class="login-field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" aria-describedby="message" placeholder="请输入用户名" required autofocus></div>
-          <div class="login-field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="message" placeholder="请输入密码" required></div>
+          <div class="login-field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" aria-describedby="message" required autofocus></div>
+          <div class="login-field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="message" required></div>
           <label class="login-remember" for="remember-password"><input id="remember-password" name="remember-password" type="checkbox" aria-describedby="remember-notice">记住密码</label>
           <p id="remember-notice" class="remember-hint" role="status" aria-live="polite">仅在个人设备上使用，下次自动填入账号和密码。</p>
           <button id="submit" class="primary" type="submit">登录</button>
           <p id="message" class="login-feedback" role="status" aria-live="polite"></p>
         </form>
-        <p class="login-footnote">Web 账号由平台管理员在“Web 账号”中添加。</p>
         <noscript>请启用 JavaScript 以登录管理平台。</noscript>
       </section>
     </main>
-    <footer class="login-footer">MskDSP 远程服务平台</footer>
   </div>
   <script type="module">
 function validRememberedLogin(value) {

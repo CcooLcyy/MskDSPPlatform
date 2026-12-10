@@ -52,7 +52,8 @@ class ModbusPageTests(unittest.TestCase):
             self.assertIn(f'id="{field}"', heading)
         for field in ('property-panel', 'point-basic', 'point-acquisition', 'point-advanced', 'open-properties', 'close-properties', 'property-backdrop', 'show-function-code', 'show-group'):
             self.assertIn(f'id="{field}"', page)
-        self.assertIn('@media (max-width: 1100px)', page)
+        self.assertIn('@media (max-width: 960px)', page)
+        self.assertIn("matchMedia?.('(max-width: 960px)')", page)
         self.assertIn('.properties-open .property-panel', page)
 
     def test_trash_layout_contract(self):

@@ -42,19 +42,25 @@
   <title>MskDSP 点表工作台</title>
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
-    .workspace { display: grid; grid-template-columns: minmax(205px, 0.28fr) minmax(0, 1fr); gap: 14px; margin-top: 12px; align-items: start; }
-    #catalog { display: grid; gap: 6px; margin-top: 12px; }
-    .catalog-item { width: 100%; display: block; text-align: left; overflow-wrap: anywhere; }
+    #status:empty { display: none; }
+    .workspace-sidebar :is(.panel-heading, .panel-body) { padding: 10px; }
+    .catalog-views { gap: 4px; margin-bottom: 8px; }
+    .view-button { flex: 1; padding: 5px; font-size: 11px; white-space: nowrap; }
+    #catalog { display: grid; gap: 3px; margin-top: 8px; max-height: max(150px, calc(100vh - 340px)); overflow: auto; }
+    .catalog-item { width: 100%; display: block; padding: 7px 8px; text-align: left; overflow-wrap: anywhere; }
     .catalog-item small { display: block; color: var(--muted); }
-    .catalog-item[aria-current="true"], .view-button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
+    .catalog-item[aria-current="true"], .view-button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--link); }
     .catalog-row { display: flex; gap: 5px; align-items: center; }
-    #editor > .panel-body { padding-top: 0; }
-    .editor-section { padding-top: 16px; }
-    .section-heading, .section-heading .actions { min-width: 0; }
-    .point-scroll { max-width: 100%; overflow: auto; margin-top: 10px; }
-    .point-table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; }
-    .point-table :is(th, td) { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    .point-table th { background: var(--subtle); font-size: 12px; white-space: nowrap; }
+    #editor > .panel-heading { position: sticky; top: 0; z-index: 3; background: var(--surface); border-radius: 8px 8px 0 0; }
+    #editor-title { overflow-wrap: anywhere; }
+    #editor > .panel-body { padding: 0; }
+    .editor-section { padding: 12px 14px; }
+    .pcd-metadata { border-bottom: 1px solid var(--border); }
+    .pcd-metadata > summary { padding: 8px 14px; cursor: pointer; font-weight: 600; }
+    .pcd-metadata .form-grid { padding-top: 0; }
+    .point-scroll { margin-top: 9px; }
+    .point-table { min-width: 620px; }
+    .point-table :is(th, td) { padding: 6px; vertical-align: top; }
     .point-table td { min-width: 80px; }
     .point-table td:first-child { min-width: 110px; }
     .point-table td:last-child { width: 175px; }
@@ -66,27 +72,28 @@
     .block-header { grid-template-columns: 2fr 1fr 1fr; margin: 8px 0; }
     .block-actions { margin-top: 8px; }
     .length-mismatch { color: var(--danger); }
-    @media (max-width: 760px) { .workspace { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) { #catalog { max-height: 200px; } }
+    @media (max-width: 430px) { .block-header { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <header class="app-topbar">
-    <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a>
-    <nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/pcd-templates" aria-current="page">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/devices">设备管理</a><a class="nav-item" href="/update">平台维护</a></nav>
-    <div class="account-actions"><label class="theme-control" for="theme-select">外观<select id="theme-select"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><span id="username"></span><button id="logout" class="quiet" type="button">退出登录</button></div>
+    <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></a>
+    <nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/modbus-templates" aria-current="location">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/devices">设备管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/update">平台维护</a></nav>
+    <div class="account-actions"><label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><details class="account-menu"><summary aria-label="账号菜单"><span id="username"></span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button">退出登录</button></div></details></div>
   </header>
   <main class="page-content">
     <div class="page-heading">
-      <h1>点表工作台</h1>
-      <div class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" type="button">新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
+      <div><h1>点表工作台</h1><p class="page-summary">维护协议模板和点位定义</p></div>
+      <div class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" class="primary" type="button">＋ 新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
     </div>
     <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates">Modbus RTU / TCP</a><a href="/pcd-templates" aria-current="page">DLT645 PCD</a></nav>
     <div id="status" class="status-banner" role="status">正在读取点表库…</div>
-    <div class="workspace">
-      <section class="panel" aria-label="点表目录">
+    <div class="workspace-split">
+      <section class="panel workspace-sidebar" aria-label="点表目录">
         <div class="panel-heading"><h2>点表目录</h2><button id="refresh" class="quiet" type="button">刷新</button></div>
         <div class="panel-body">
-          <div class="actions" aria-label="目录视图"><button id="library-view" class="view-button" aria-pressed="true" type="button">全部</button><button id="trash-view" class="view-button" aria-pressed="false" type="button">回收站</button></div>
+          <div class="actions catalog-views" aria-label="目录视图"><button id="library-view" class="view-button" aria-pressed="true" type="button">全部点表</button><button id="trash-view" class="view-button" aria-pressed="false" type="button">回收站</button></div>
           <label>搜索模板<input id="search" type="search" placeholder="名称、厂家、型号或规约"></label>
           <div id="catalog"></div>
         </div>
@@ -99,19 +106,26 @@
         </div>
         <div class="panel-body">
           <fieldset id="editor-fields">
-            <section class="editor-section form-grid" aria-label="模板信息">
-              <label>模板名称<input id="name" required maxlength="256"></label>
-              <label>厂家<input id="manufacturer" maxlength="256"></label>
-              <label>型号（逗号或换行分隔）<textarea id="models" rows="2"></textarea></label>
-              <label>规约来源或版本<input id="protocol-version" maxlength="256"></label>
-              <label class="wide">适用说明（每行一项）<textarea id="notes" rows="3"></textarea></label>
-            </section>
-            <section class="editor-section" aria-labelledby="point-title">
-              <div class="section-heading"><h3 id="point-title">单点</h3><button id="add-point" type="button">添加单点</button></div>
+            <details id="template-info" class="pcd-metadata" open>
+              <summary>模板信息</summary>
+              <div class="editor-section form-grid">
+                <label>模板名称<input id="name" required maxlength="256"></label>
+                <label>厂家<input id="manufacturer" maxlength="256"></label>
+                <label>型号（逗号或换行分隔）<textarea id="models" rows="2"></textarea></label>
+                <label>规约来源或版本<input id="protocol-version" maxlength="256"></label>
+                <label class="wide">适用说明（每行一项）<textarea id="notes" rows="3"></textarea></label>
+              </div>
+            </details>
+            <div class="account-tabs" role="group" aria-label="点表字段">
+              <button id="point-title" aria-controls="point-section" aria-pressed="true" type="button">单点</button>
+              <button id="block-title" aria-controls="block-section" aria-pressed="false" type="button">数据块</button>
+            </div>
+            <section id="point-section" class="editor-section" aria-labelledby="point-title">
+              <button id="add-point" type="button">＋ 添加单点</button>
               <div id="points"></div>
             </section>
-            <section class="editor-section" aria-labelledby="block-title">
-              <div class="section-heading"><h3 id="block-title">数据块</h3><button id="add-block" type="button">添加数据块</button></div>
+            <section id="block-section" class="editor-section" aria-labelledby="block-title" hidden>
+              <button id="add-block" type="button">＋ 添加数据块</button>
               <div id="blocks"></div>
             </section>
           </fieldset>
@@ -241,11 +255,15 @@
       });
     }
 
-    function setDraft(template, saved = null, isImport = false) {
+    function setDraft(template, saved = null, {imported = false, preserveView = false} = {}) {
       draft = template;
       record = saved;
-      baseline = isImport ? '' : JSON.stringify(template);
+      baseline = imported ? '' : JSON.stringify(template);
       if (draft) {
+        if (!preserveView) {
+          $('template-info').open = !saved;
+          showFields(draft.points.length || !draft.blocks.length ? 'point' : 'block');
+        }
         for (const [control, field] of Object.entries({'name': 'name', 'manufacturer': 'manufacturer', 'protocol-version': 'protocol_version'})) $(control).value = draft[field];
         $('models').value = draft.models.join('\n');
         $('notes').value = (draft.notes ?? []).join('\n');
@@ -294,8 +312,8 @@
 
     function tagsTable(items, block, refreshLength) {
       if (!items.length) return make('p', block ? '暂无块子项' : '暂无单点', 'muted');
-      const wrapper = make('div', undefined, 'point-scroll');
-      const table = make('table', undefined, 'point-table');
+      const wrapper = make('div', undefined, 'table-scroll point-scroll');
+      const table = make('table', undefined, 'data-table point-table');
       const heading = table.createTHead().insertRow();
       for (const label of ['标签', ...(block ? [] : ['DI']), '字节数', '数据类型', '访问属性', '倍率', '操作']) {
         const th = make('th', label);
@@ -410,6 +428,26 @@
       }));
     }
 
+    function showFields(group) {
+      for (const field of ['point', 'block']) {
+        const active = field === group;
+        $(`${field}-section`).hidden = !active;
+        $(`${field}-title`).setAttribute('aria-pressed', String(active));
+      }
+    }
+
+    $('point-title').addEventListener('click', () => showFields('point'));
+    $('block-title').addEventListener('click', () => showFields('block'));
+    let revealingInvalidField = false;
+    $('editor').addEventListener('invalid', event => {
+      if (revealingInvalidField) return;
+      revealingInvalidField = true;
+      setTimeout(() => { revealingInvalidField = false; }, 0);
+      const section = event.target.closest('#point-section, #block-section');
+      if (section) showFields(section.id === 'point-section' ? 'point' : 'block');
+      for (let disclosure = event.target.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) disclosure.open = true;
+    }, true);
+
     $('new-template').addEventListener('click', () => {
       if (!discardChanges()) return;
       setDraft({schema_version: 1, protocol: 'DLT645', protocol_variant: 'PCD', name: '', manufacturer: '', models: [], protocol_version: '', notes: [], points: [], blocks: []});
@@ -423,7 +461,7 @@
         if (file.size > 10 * 1024 * 1024) throw new Error('点表文件不能超过 10 MiB');
         const imported = JSON.parse(await file.text());
         const validated = await request(`${base}/validate`, 'POST', imported);
-        setDraft(validated, null, true);
+        setDraft(validated, null, {imported: true});
         message('已导入为草稿，保存后加入平台点表库');
       });
     });
@@ -444,7 +482,7 @@
       event.preventDefault();
       void operation(async () => {
         const saved = await request(record ? `${base}/${record.id}` : base, record ? 'PUT' : 'POST', draft, record?.revision);
-        setDraft(structuredClone(saved.template), saved);
+        setDraft(structuredClone(saved.template), saved, {preserveView: true});
         message('点表已保存');
         await loadCatalog(false);
       });
