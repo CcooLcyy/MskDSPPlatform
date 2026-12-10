@@ -19,19 +19,42 @@ const LIMIT: usize = 10 * 1024 * 1024;
 #[derive(Clone)]
 struct TemplateState {
     templates: TemplateStore,
+    action: &'static str,
 }
 
 pub fn router(auth: HttpState, templates: TemplateStore) -> Router {
-    let state = TemplateState { templates };
-    Router::new()
-        .route("/api/v1/modbus-templates", get(list).post(create))
-        .route("/api/v1/modbus-templates/trash", get(list_trash))
-        .route("/api/v1/modbus-templates/trash/{id}/restore", post(restore))
+    template_router(
+        auth,
+        templates,
+        "/api/v1/modbus-templates",
+        "modbus-template",
+    )
+}
+
+pub fn pcd_router(auth: HttpState, templates: TemplateStore) -> Router {
+    template_router(auth, templates, "/api/v1/pcd-templates", "pcd-template")
+}
+
+fn template_router(
+    auth: HttpState,
+    templates: TemplateStore,
+    prefix: &str,
+    action: &'static str,
+) -> Router {
+    let state = TemplateState { templates, action };
+    let mut routes = Router::new()
+        .route(prefix, get(list).post(create))
+        .route(&format!("{prefix}/trash"), get(list_trash))
+        .route(&format!("{prefix}/trash/{{id}}/restore"), post(restore))
         .route(
-            "/api/v1/modbus-templates/{id}",
+            &format!("{prefix}/{{id}}"),
             get(detail).put(update).delete(delete),
         )
-        .route("/api/v1/modbus-templates/{id}/download", get(download))
+        .route(&format!("{prefix}/{{id}}/download"), get(download));
+    if action == "pcd-template" {
+        routes = routes.route(&format!("{prefix}/validate"), post(validate));
+    }
+    routes
         .layer(DefaultBodyLimit::max(LIMIT))
         .route_layer(middleware::from_fn_with_state(
             auth,
@@ -43,6 +66,10 @@ pub fn router(auth: HttpState, templates: TemplateStore) -> Router {
 
 pub async fn page() -> Html<&'static str> {
     Html(include_str!("../web/modbus-templates.html"))
+}
+
+pub async fn pcd_page() -> Html<&'static str> {
+    Html(include_str!("../web/pcd-templates.html"))
 }
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -70,9 +97,9 @@ fn request_error(status: StatusCode, message: &'static str) -> RequestError {
     RequestError { status, message }
 }
 
-fn action(headers: &HeaderMap) -> Result<(), RequestError> {
+fn action(headers: &HeaderMap, required: &str) -> Result<(), RequestError> {
     let actions: Vec<_> = headers.get_all("X-MskDSP-Action").iter().collect();
-    if actions.len() != 1 || actions[0] != "modbus-template" {
+    if actions.len() != 1 || actions[0] != required {
         return Err(request_error(StatusCode::FORBIDDEN, "缺少点表操作标记"));
     }
     let hosts: Vec<_> = headers.get_all(header::HOST).iter().collect();
@@ -145,7 +172,7 @@ async fn restore(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = action(&headers) {
+    if let Err(response) = action(&headers, state.action) {
         return response.into_response();
     }
     let revision = match revision(&headers) {
@@ -154,7 +181,7 @@ async fn restore(
     };
     match state.templates.restore(&id, revision).await {
         Ok(record) => {
-            info!(id, revision = %record["revision"], "Modbus 点表已从回收站恢复");
+            info!(id, revision = %record["revision"], "点表已从回收站恢复");
             Json(record).into_response()
         }
         Err(failure) => storage_error(failure),
@@ -168,12 +195,30 @@ async fn detail(State(state): State<TemplateState>, Path(id): Path<String>) -> R
     }
 }
 
+async fn validate(
+    State(state): State<TemplateState>,
+    headers: HeaderMap,
+    value: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    if let Err(response) = action(&headers, state.action) {
+        return response.into_response();
+    }
+    let template = match body(value) {
+        Ok(value) => value,
+        Err(response) => return response.into_response(),
+    };
+    match state.templates.check(&template) {
+        Ok(()) => Json(template).into_response(),
+        Err(failure) => storage_error(failure),
+    }
+}
+
 async fn create(
     State(state): State<TemplateState>,
     headers: HeaderMap,
     value: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    if let Err(response) = action(&headers) {
+    if let Err(response) = action(&headers, state.action) {
         return response.into_response();
     }
     let template = match body(value) {
@@ -182,7 +227,7 @@ async fn create(
     };
     match state.templates.create(template).await {
         Ok(record) => {
-            info!(id = %record["id"], points = %record["template"]["points"].as_array().map_or(0, Vec::len), "Modbus 点表已创建并保存");
+            info!(id = %record["id"], "点表已创建并保存");
             (StatusCode::CREATED, Json(record)).into_response()
         }
         Err(failure) => storage_error(failure),
@@ -195,7 +240,7 @@ async fn update(
     headers: HeaderMap,
     value: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    if let Err(response) = action(&headers) {
+    if let Err(response) = action(&headers, state.action) {
         return response.into_response();
     }
     let revision = match revision(&headers) {
@@ -208,7 +253,7 @@ async fn update(
     };
     match state.templates.update(&id, revision, template).await {
         Ok(record) => {
-            info!(id = %id, revision = %record["revision"], "Modbus 点表修改已保存");
+            info!(id = %id, revision = %record["revision"], "点表修改已保存");
             Json(record).into_response()
         }
         Err(failure) => storage_error(failure),
@@ -220,7 +265,7 @@ async fn delete(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = action(&headers) {
+    if let Err(response) = action(&headers, state.action) {
         return response.into_response();
     }
     let revision = match revision(&headers) {
@@ -229,7 +274,7 @@ async fn delete(
     };
     match state.templates.delete(&id, revision).await {
         Ok(()) => {
-            info!(id = %id, revision, "Modbus 点表已移入回收站，保留90天");
+            info!(id = %id, revision, "点表已移入回收站，保留90天");
             StatusCode::NO_CONTENT.into_response()
         }
         Err(failure) => storage_error(failure),
@@ -240,9 +285,7 @@ async fn download(State(state): State<TemplateState>, Path(id): Path<String>) ->
     match state.templates.get(&id).await {
         Ok(record) => {
             // 模板 id 经过白名单校验，文件名不会包含路径或响应头控制字符。
-            let filename = record["template"]["id"]
-                .as_str()
-                .unwrap_or("modbus-template");
+            let filename = record["template"]["id"].as_str().unwrap_or(&id);
             let attachment = format!("attachment; filename=\"{filename}.json\"");
             match serde_json::to_string_pretty(&record["template"]) {
                 Ok(json) => (

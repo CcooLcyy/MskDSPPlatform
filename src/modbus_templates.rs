@@ -11,6 +11,8 @@ use std::{
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+#[path = "pcd_template_validation.rs"]
+mod pcd;
 #[path = "modbus_templates_sqlite.rs"]
 mod sqlite;
 
@@ -225,6 +227,11 @@ fn decimal(value: &Value, label: &str) -> Result<(), StoreError> {
 }
 
 pub fn validate_template(input: &Value) -> Result<(), StoreError> {
+    validate_template_size(input)?;
+    validate_modbus_fields(input)
+}
+
+fn validate_template_size(input: &Value) -> Result<(), StoreError> {
     let bytes =
         serde_json::to_vec(input).map_err(|error| invalid(format!("模板不能序列化：{error}")))?;
     if bytes.len() > MAX_TEMPLATE_BYTES {
@@ -235,6 +242,10 @@ pub fn validate_template(input: &Value) -> Result<(), StoreError> {
     if exported_bytes.len() + 1 > MAX_TEMPLATE_BYTES {
         return Err(StoreError::TooLarge);
     }
+    Ok(())
+}
+
+fn validate_modbus_fields(input: &Value) -> Result<(), StoreError> {
     let data = object(input, TEMPLATE_FIELDS, &[], "模板")?;
     if integer(&data["schema_version"], 1, 1, "模板版本").is_err() {
         return Err(invalid("不支持的模板版本"));
@@ -376,15 +387,27 @@ pub fn validate_template(input: &Value) -> Result<(), StoreError> {
 pub struct TemplateStore {
     root: Arc<PathBuf>,
     lock: Arc<Mutex<()>>,
+    validate: TemplateValidator,
 }
+
+type TemplateValidator = fn(&Value) -> Result<(), StoreError>;
 
 impl TemplateStore {
     pub fn new(root: PathBuf) -> Result<Self, StoreError> {
+        Self::with_validator(root, validate_template)
+    }
+
+    pub fn pcd(root: PathBuf) -> Result<Self, StoreError> {
+        Self::with_validator(root, pcd::validate)
+    }
+
+    fn with_validator(root: PathBuf, validate: TemplateValidator) -> Result<Self, StoreError> {
         fs::create_dir_all(&root)
             .map_err(|error| StoreError::Storage(format!("创建点表存储目录失败：{error}")))?;
         Ok(Self {
             root: Arc::new(root),
             lock: Arc::new(Mutex::new(())),
+            validate,
         })
     }
 
@@ -408,6 +431,16 @@ impl TemplateStore {
         self.purge_expired().await.map(|_| ())
     }
 
+    pub async fn seed_pcd(&self, template: Value) -> Result<(), StoreError> {
+        self.check(&template)?;
+        self.run(move |database| sqlite::seed_pcd(database, template))
+            .await
+    }
+
+    pub fn check(&self, template: &Value) -> Result<(), StoreError> {
+        (self.validate)(template)
+    }
+
     pub async fn list(&self) -> Result<Vec<Value>, StoreError> {
         self.run(sqlite::list).await
     }
@@ -415,7 +448,9 @@ impl TemplateStore {
     pub async fn get(&self, id: &str) -> Result<Value, StoreError> {
         valid_platform_id(id)?;
         let id = id.to_owned();
-        self.run(move |database| sqlite::get(database, &id)).await
+        let validate = self.validate;
+        self.run(move |database| sqlite::get(database, &id, validate))
+            .await
     }
 
     pub async fn get_revision(&self, id: &str, revision: u64) -> Result<Value, StoreError> {
@@ -424,12 +459,13 @@ impl TemplateStore {
             return Err(invalid("模板版本必须为正整数"));
         }
         let id = id.to_owned();
-        self.run(move |database| sqlite::get_revision(database, &id, revision))
+        let validate = self.validate;
+        self.run(move |database| sqlite::get_revision(database, &id, revision, validate))
             .await
     }
 
     pub async fn create(&self, template: Value) -> Result<Value, StoreError> {
-        validate_template(&template)?;
+        self.check(&template)?;
         self.run(move |database| sqlite::create(database, template))
             .await
     }
@@ -441,16 +477,18 @@ impl TemplateStore {
         template: Value,
     ) -> Result<Value, StoreError> {
         valid_platform_id(id)?;
-        validate_template(&template)?;
+        self.check(&template)?;
         let id = id.to_owned();
-        self.run(move |database| sqlite::update(database, &id, revision, template))
+        let validate = self.validate;
+        self.run(move |database| sqlite::update(database, &id, revision, template, validate))
             .await
     }
 
     pub async fn delete(&self, id: &str, revision: u64) -> Result<(), StoreError> {
         valid_platform_id(id)?;
         let id = id.to_owned();
-        self.run(move |database| sqlite::delete(database, &id, revision))
+        let validate = self.validate;
+        self.run(move |database| sqlite::delete(database, &id, revision, validate))
             .await
     }
 
@@ -461,7 +499,8 @@ impl TemplateStore {
     pub async fn restore(&self, id: &str, revision: u64) -> Result<Value, StoreError> {
         valid_platform_id(id)?;
         let id = id.to_owned();
-        self.run(move |database| sqlite::restore(database, &id, revision))
+        let validate = self.validate;
+        self.run(move |database| sqlite::restore(database, &id, revision, validate))
             .await
     }
 
@@ -966,7 +1005,10 @@ mod tests {
                     sqlite::delete_at(database, &id, 1, u64::MAX - 7_776_000_000 + 1),
                     Err(StoreError::Storage(_))
                 ));
-                assert_eq!(sqlite::get(database, &id)?["revision"], 1);
+                assert_eq!(
+                    sqlite::get(database, &id, validate_template)?["revision"],
+                    1
+                );
                 Ok(())
             })
             .await

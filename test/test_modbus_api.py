@@ -171,7 +171,7 @@ class TemplateApiTests(unittest.TestCase):
         self.assertIn("text/css", headers["content-type"])
         self.assertIn(b".app-shell", raw)
         self.assertIn("no-store", headers["cache-control"])
-        for path in ("/login", "/update", "/modbus-templates"):
+        for path in ("/login", "/update", "/modbus-templates", "/pcd-templates"):
             with self.subTest(path=path):
                 status, page, headers = self.request("GET", path, headers={"Cookie": ""} if path == "/login" else None)
                 self.assertEqual(status, 200, page)

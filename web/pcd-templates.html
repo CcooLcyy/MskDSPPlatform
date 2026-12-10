@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MskDSP 点表工作台</title>
+  <link rel="stylesheet" href="/assets/platform.css">
+  <style>
+    .workspace { display: grid; grid-template-columns: minmax(205px, 0.28fr) minmax(0, 1fr); gap: 14px; margin-top: 12px; align-items: start; }
+    #catalog { display: grid; gap: 6px; margin-top: 12px; }
+    .catalog-item { width: 100%; display: block; text-align: left; overflow-wrap: anywhere; }
+    .catalog-item small { display: block; color: var(--muted); }
+    .catalog-item[aria-current="true"], .view-button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); }
+    .catalog-row { display: flex; gap: 5px; align-items: center; }
+    #editor > .panel-body { padding-top: 0; }
+    .editor-section { padding-top: 16px; }
+    .section-heading, .section-heading .actions { min-width: 0; }
+    .point-scroll { max-width: 100%; overflow: auto; margin-top: 10px; }
+    .point-table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; }
+    .point-table :is(th, td) { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .point-table th { background: var(--subtle); font-size: 12px; white-space: nowrap; }
+    .point-table td { min-width: 80px; }
+    .point-table td:first-child { min-width: 110px; }
+    .point-table td:last-child { width: 175px; }
+    .point-table :is(input, select) { padding: 5px; }
+    .point-table details { margin-bottom: 5px; }
+    .properties, .block-header { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .block { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+    .block summary { overflow-wrap: anywhere; }
+    .block-header { grid-template-columns: 2fr 1fr 1fr; margin: 8px 0; }
+    .block-actions { margin-top: 8px; }
+    .length-mismatch { color: var(--danger); }
+    @media (max-width: 760px) { .workspace { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="app-topbar">
+    <a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span class="brand-name">MskDSP</span></a>
+    <nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/pcd-templates" aria-current="page">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/devices">设备管理</a><a class="nav-item" href="/update">平台维护</a></nav>
+    <div class="account-actions"><label class="theme-control" for="theme-select">外观<select id="theme-select"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><span id="username"></span><button id="logout" class="quiet" type="button">退出登录</button></div>
+  </header>
+  <main class="page-content">
+    <div class="page-heading">
+      <h1>点表工作台</h1>
+      <div class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" type="button">新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
+    </div>
+    <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates">Modbus RTU / TCP</a><a href="/pcd-templates" aria-current="page">DLT645 PCD</a></nav>
+    <div id="status" class="status-banner" role="status">正在读取点表库…</div>
+    <div class="workspace">
+      <section class="panel" aria-label="点表目录">
+        <div class="panel-heading"><h2>点表目录</h2><button id="refresh" class="quiet" type="button">刷新</button></div>
+        <div class="panel-body">
+          <div class="actions" aria-label="目录视图"><button id="library-view" class="view-button" aria-pressed="true" type="button">全部</button><button id="trash-view" class="view-button" aria-pressed="false" type="button">回收站</button></div>
+          <label>搜索模板<input id="search" type="search" placeholder="名称、厂家、型号或规约"></label>
+          <div id="catalog"></div>
+        </div>
+      </section>
+      <section class="panel" id="editor-empty"><div class="empty-state">选择或新建一张 PCD 点表。</div></section>
+      <form class="panel" id="editor" aria-label="PCD 点表编辑" hidden>
+        <div class="panel-heading">
+          <div><h2 id="editor-title">点表详情</h2><small class="muted" id="draft-status"></small></div>
+          <div class="actions"><button id="download" type="button">导出草稿</button><button id="delete" class="danger" type="button">移入回收站</button><button id="save" class="primary" type="submit">保存点表</button></div>
+        </div>
+        <div class="panel-body">
+          <fieldset id="editor-fields">
+            <section class="editor-section form-grid" aria-label="模板信息">
+              <label>模板名称<input id="name" required maxlength="256"></label>
+              <label>厂家<input id="manufacturer" maxlength="256"></label>
+              <label>型号（逗号或换行分隔）<textarea id="models" rows="2"></textarea></label>
+              <label>规约来源或版本<input id="protocol-version" maxlength="256"></label>
+              <label class="wide">适用说明（每行一项）<textarea id="notes" rows="3"></textarea></label>
+            </section>
+            <section class="editor-section" aria-labelledby="point-title">
+              <div class="section-heading"><h3 id="point-title">单点</h3><button id="add-point" type="button">添加单点</button></div>
+              <div id="points"></div>
+            </section>
+            <section class="editor-section" aria-labelledby="block-title">
+              <div class="section-heading"><h3 id="block-title">数据块</h3><button id="add-block" type="button">添加数据块</button></div>
+              <div id="blocks"></div>
+            </section>
+          </fieldset>
+        </div>
+      </form>
+    </div>
+  </main>
+  <script>
+    'use strict';
+    const base = '/api/v1/pcd-templates';
+    const $ = id => document.getElementById(id);
+    const kinds = ['BCD', 'BOOL', 'UINT16', 'UINT32', 'FLOAT', 'STRING'];
+    const access = [['read', '只读'], ['write', '只写'], ['readwrite', '读写']];
+    const fixedLength = {BOOL: 1, UINT16: 2, UINT32: 4, FLOAT: 4};
+    let records = [];
+    let draft = null;
+    let record = null;
+    let baseline = '';
+    let busy = false;
+    let trash = false;
+
+    function make(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function button(text, onClick, className) {
+      const node = make('button', text, className);
+      node.type = 'button';
+      node.addEventListener('click', onClick);
+      return node;
+    }
+
+    function message(text, error = false) {
+      $('status').textContent = text;
+      $('status').classList.toggle('error', error);
+    }
+
+    async function request(path, method = 'GET', body, revision, action = 'pcd-template') {
+      const headers = {};
+      if (method !== 'GET') headers['X-MskDSP-Action'] = action;
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (revision !== undefined) headers['If-Match'] = String(revision);
+      const response = await fetch(path, {method, credentials: 'same-origin', headers, body: JSON.stringify(body)});
+      if (response.status === 204) return null;
+      const value = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 401) location.assign('/login');
+        throw new Error(value?.error || `操作失败（${response.status}）`);
+      }
+      return value;
+    }
+
+    function dirty() {
+      return draft !== null && JSON.stringify(draft) !== baseline;
+    }
+
+    function discardChanges() {
+      return !dirty() || window.confirm('放弃尚未保存的点表改动？');
+    }
+
+    function renderState() {
+      $('editor-empty').hidden = draft !== null;
+      $('editor').hidden = draft === null;
+      $('editor-title').textContent = draft?.name || '新建 PCD 点表';
+      $('editor-fields').disabled = busy;
+      for (const id of ['save', 'download']) $(id).disabled = busy || draft === null;
+      $('delete').hidden = record === null;
+      $('delete').disabled = busy;
+      for (const id of ['import', 'new-template', 'refresh', 'library-view', 'trash-view', 'logout']) $(id).disabled = busy;
+      $('draft-status').textContent = dirty() ? '有未保存的改动' : record ? `平台版本 ${record.revision}` : '';
+    }
+
+    async function operation(work) {
+      if (busy) return;
+      busy = true;
+      renderState();
+      renderCatalog();
+      try {
+        await work();
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        busy = false;
+        renderState();
+        renderCatalog();
+      }
+    }
+
+    function renderCatalog() {
+      const query = $('search').value.trim().toLowerCase();
+      const visible = records.filter(item => [item.name, item.manufacturer, ...item.models, item.protocol_version].some(value => value.toLowerCase().includes(query)));
+      $('library-view').setAttribute('aria-pressed', String(!trash));
+      $('trash-view').setAttribute('aria-pressed', String(trash));
+      const rows = visible.map(item => {
+        const row = make('div', undefined, 'catalog-row');
+        if (trash) {
+          row.append(make('span', item.name, 'catalog-item'));
+          const restore = button('恢复', () => restoreTemplate(item));
+          restore.disabled = busy;
+          row.append(restore);
+        } else {
+          const pick = button(item.name, () => openTemplate(item.id), 'catalog-item');
+          pick.disabled = busy;
+          pick.setAttribute('aria-current', String(record?.id === item.id));
+          pick.append(make('small', [item.manufacturer, `${item.point_count} 个发布点`, `版本 ${item.revision}`].filter(Boolean).join(' · ')));
+          row.append(pick);
+        }
+        return row;
+      });
+      $('catalog').replaceChildren(...(rows.length ? rows : [make('p', query ? '没有匹配的点表' : trash ? '回收站为空' : '暂无点表', 'muted')]));
+    }
+
+    async function loadCatalog(showTrash = trash) {
+      records = await request(showTrash ? `${base}/trash` : base);
+      trash = showTrash;
+    }
+
+    function openTemplate(id) {
+      if (record?.id === id || !discardChanges()) return;
+      void operation(async () => {
+        const selected = await request(`${base}/${id}`);
+        setDraft(structuredClone(selected.template), selected);
+        message('已读取平台点表');
+      });
+    }
+
+    function setDraft(template, saved = null, isImport = false) {
+      draft = template;
+      record = saved;
+      baseline = isImport ? '' : JSON.stringify(template);
+      if (draft) {
+        for (const [control, field] of Object.entries({'name': 'name', 'manufacturer': 'manufacturer', 'protocol-version': 'protocol_version'})) $(control).value = draft[field];
+        $('models').value = draft.models.join('\n');
+        $('notes').value = (draft.notes ?? []).join('\n');
+        renderPointsAndBlocks();
+      }
+      renderState();
+      renderCatalog();
+    }
+
+    function control(label, value, change, options = {}) {
+      const input = make(options.choices ? 'select' : 'input');
+      input.setAttribute('aria-label', label);
+      if (options.choices) {
+        for (const [key, text] of options.choices) {
+          const option = make('option', text);
+          option.value = key;
+          input.append(option);
+        }
+      } else {
+        input.type = options.type || 'text';
+        if (options.min !== undefined) input.min = String(options.min);
+        if (options.max !== undefined) input.max = String(options.max);
+        if (options.maxLength !== undefined) input.maxLength = options.maxLength;
+      }
+      input.value = value ?? '';
+      input.addEventListener(options.choices ? 'change' : 'input', () => {
+        change(options.type === 'number' ? (input.value === '' ? undefined : Number(input.value)) : input.value);
+        renderState();
+      });
+      return input;
+    }
+
+    function bindField(title, object, key, options, after) {
+      return control(title, object[key], value => {
+        if (value === undefined || options?.optional && value === '') delete object[key];
+        else object[key] = options?.upper ? value.toUpperCase() : value;
+        after?.(value);
+      }, options);
+    }
+
+    function labeled(title, input) {
+      const label = make('label', title);
+      label.append(input);
+      return label;
+    }
+
+    function tagsTable(items, block, refreshLength) {
+      if (!items.length) return make('p', block ? '暂无块子项' : '暂无单点', 'muted');
+      const wrapper = make('div', undefined, 'point-scroll');
+      const table = make('table', undefined, 'point-table');
+      const heading = table.createTHead().insertRow();
+      for (const label of ['标签', ...(block ? [] : ['DI']), '字节数', '数据类型', '访问属性', '倍率', '操作']) {
+        const th = make('th', label);
+        th.scope = 'col';
+        heading.append(th);
+      }
+      const body = table.createTBody();
+      items.forEach((item, index) => {
+        const row = body.insertRow();
+        const prefix = `${block ? '子项' : '单点'} ${index + 1}`;
+        const cell = node => row.insertCell().append(node);
+        cell(bindField(`${prefix}标签`, item, 'tag', {maxLength: 256}));
+        if (!block) cell(bindField(`${prefix} DI`, item, 'di', {maxLength: 8, upper: true}));
+        cell(bindField(`${prefix}字节数`, item, 'data_len', {type: 'number', min: 1, max: 250}, refreshLength));
+        cell(bindField(`${prefix}数据类型`, item, 'data_type', {choices: kinds.map(kind => [kind, kind])}, kind => {
+          if (kind !== 'BOOL') {
+            delete item.bit_index;
+            delete item.byte_index;
+          }
+          if (kind !== 'STRING') delete item.trim_right_space;
+          if (fixedLength[kind]) item.data_len = fixedLength[kind];
+          renderPointsAndBlocks();
+        }));
+        cell(block ? make('span', '只读') : bindField(`${prefix}访问属性`, item, 'access', {choices: access}, value => {
+          if (value !== 'read' && item.bit_index !== undefined) {
+            delete item.bit_index;
+            delete item.byte_index;
+            if (item.data_type === 'BOOL') item.data_len = 1;
+            renderPointsAndBlocks();
+          }
+        }));
+        cell(bindField(`${prefix}倍率`, item, 'scale_decimal', {optional: true}));
+        const commands = row.insertCell();
+        const extra = make('details');
+        extra.append(make('summary', '属性'));
+        const properties = make('div', undefined, 'properties');
+        for (const [key, label] of [['offset_decimal', '偏移'], ['deadband_decimal', '死区'], ['unit', '单位'], ['note', '说明']]) {
+          properties.append(labeled(label, bindField(`${prefix}${label}`, item, key, {optional: true})));
+        }
+        if (item.data_type === 'BOOL' && item.access === 'read') {
+          properties.append(labeled('字节索引', bindField(`${prefix}字节索引`, item, 'byte_index', {type: 'number', min: 0, max: Math.max(0, (item.data_len ?? 1) - 1), optional: true})));
+          properties.append(labeled('位索引', bindField(`${prefix}位索引`, item, 'bit_index', {type: 'number', min: 0, max: 7, optional: true})));
+        }
+        if (block && item.data_type === 'STRING') {
+          const trim = make('input');
+          trim.type = 'checkbox';
+          trim.checked = item.trim_right_space !== false;
+          trim.addEventListener('change', () => { item.trim_right_space = trim.checked; renderState(); });
+          const label = labeled('去除尾部空格', trim);
+          label.className = 'check-label wide';
+          properties.append(label);
+        }
+        extra.append(properties);
+        const actions = make('div', undefined, 'actions');
+        if (block) {
+          for (const [delta, label] of [[-1, '上移'], [1, '下移']]) {
+            const move = button(label, () => {
+              [items[index], items[index + delta]] = [items[index + delta], items[index]];
+              renderPointsAndBlocks();
+              renderState();
+            });
+            move.setAttribute('aria-label', `${label}${prefix}`);
+            move.disabled = index + delta < 0 || index + delta >= items.length;
+            actions.append(move);
+          }
+        }
+        const remove = button('删除', () => { items.splice(index, 1); renderPointsAndBlocks(); renderState(); }, 'danger');
+        remove.setAttribute('aria-label', `删除${prefix}`);
+        actions.append(remove);
+        commands.append(extra, actions);
+      });
+      wrapper.append(table);
+      return wrapper;
+    }
+
+    function blankPoint(isBlock = false) {
+      return {tag: '', ...(isBlock ? {} : {di: ''}), data_len: 2, data_type: 'BCD', access: 'read'};
+    }
+
+    function renderPointsAndBlocks() {
+      $('point-title').textContent = `单点（${draft.points.length}）`;
+      $('block-title').textContent = `数据块（${draft.blocks.length}）`;
+      $('points').replaceChildren(tagsTable(draft.points, false));
+      $('blocks').replaceChildren(...draft.blocks.map((block, index) => {
+        const section = make('details', undefined, 'block');
+        section.open = true;
+        const heading = make('summary');
+        const computedLength = make('span');
+        const totalLength = () => block.items.reduce((sum, item) => sum + (item.data_len ?? 0), 0);
+        const refreshLength = () => {
+          const total = totalLength();
+          heading.textContent = [block.name || `数据块 ${index + 1}`, block.block_di, `${block.items.length} 个子项`].filter(Boolean).join(' · ');
+          computedLength.textContent = `子项合计 ${total} 字节`;
+          computedLength.classList.toggle('length-mismatch', total !== block.block_data_len);
+        };
+        const metadata = make('div', undefined, 'block-header');
+        metadata.append(
+          labeled('块名称', bindField(`第 ${index + 1} 块名称`, block, 'name', {maxLength: 256}, refreshLength)),
+          labeled('块 DI', bindField(`第 ${index + 1} 块 DI`, block, 'block_di', {maxLength: 8, upper: true}, refreshLength)),
+          labeled('规约块长度（字节）', bindField(`第 ${index + 1} 块长度`, block, 'block_data_len', {type: 'number', min: 1, max: 250}, refreshLength)),
+        );
+        const actions = make('div', undefined, 'actions block-actions');
+        actions.append(
+          computedLength,
+          button('采用子项总长度', () => { block.block_data_len = totalLength(); renderPointsAndBlocks(); renderState(); }),
+          button('添加子项', () => { block.items.push(blankPoint(true)); renderPointsAndBlocks(); renderState(); }),
+          button('删除数据块', () => { draft.blocks.splice(index, 1); renderPointsAndBlocks(); renderState(); }, 'danger'),
+        );
+        section.append(heading, metadata, actions, tagsTable(block.items, true, refreshLength));
+        refreshLength();
+        return section;
+      }));
+    }
+
+    $('new-template').addEventListener('click', () => {
+      if (!discardChanges()) return;
+      setDraft({schema_version: 1, protocol: 'DLT645', protocol_variant: 'PCD', name: '', manufacturer: '', models: [], protocol_version: '', notes: [], points: [], blocks: []});
+    });
+    $('import').addEventListener('click', () => { if (discardChanges()) $('import-file').click(); });
+    $('import-file').addEventListener('change', event => {
+      const [file] = event.target.files;
+      event.target.value = '';
+      if (!file) return;
+      void operation(async () => {
+        if (file.size > 10 * 1024 * 1024) throw new Error('点表文件不能超过 10 MiB');
+        const imported = JSON.parse(await file.text());
+        const validated = await request(`${base}/validate`, 'POST', imported);
+        setDraft(validated, null, true);
+        message('已导入为草稿，保存后加入平台点表库');
+      });
+    });
+    $('search').addEventListener('input', renderCatalog);
+    for (const [id, showTrash] of [['refresh', null], ['library-view', false], ['trash-view', true]]) {
+      $(id).addEventListener('click', () => void operation(async () => { await loadCatalog(showTrash ?? trash); message('已刷新点表目录'); }));
+    }
+    for (const [id, field] of Object.entries({name: 'name', manufacturer: 'manufacturer', 'protocol-version': 'protocol_version', models: 'models', notes: 'notes'})) {
+      $(id).addEventListener('input', (event) => {
+        const value = event.target.value;
+        draft[field] = field === 'models' ? value.split(/[\r\n,，]+/).map(item => item.trim()).filter(Boolean) : field === 'notes' ? value.split(/\r?\n/).map(item => item.trim()).filter(Boolean) : value;
+        renderState();
+      });
+    }
+    $('add-point').addEventListener('click', () => { draft.points.push(blankPoint()); renderPointsAndBlocks(); renderState(); });
+    $('add-block').addEventListener('click', () => { draft.blocks.push({name: '', block_di: '', block_data_len: 2, items: [blankPoint(true)]}); renderPointsAndBlocks(); renderState(); });
+    $('editor').addEventListener('submit', event => {
+      event.preventDefault();
+      void operation(async () => {
+        const saved = await request(record ? `${base}/${record.id}` : base, record ? 'PUT' : 'POST', draft, record?.revision);
+        setDraft(structuredClone(saved.template), saved);
+        message('点表已保存');
+        await loadCatalog(false);
+      });
+    });
+    $('delete').addEventListener('click', () => {
+      if (!record || !window.confirm(`将「${record.template.name}」移入回收站？`)) return;
+      void operation(async () => {
+        await request(`${base}/${record.id}`, 'DELETE', undefined, record.revision);
+        setDraft(null);
+        await loadCatalog();
+        message('点表已移入回收站');
+      });
+    });
+    function restoreTemplate(item) {
+      void operation(async () => {
+        await request(`${base}/trash/${item.id}/restore`, 'POST', undefined, item.revision);
+        await loadCatalog();
+        message('点表已恢复');
+      });
+    }
+    $('download').addEventListener('click', () => {
+      const link = make('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(draft, null, 2) + '\n'], {type: 'application/json'}));
+      link.download = `${(draft.name || 'pcd-template').replace(/[\\/:*?"<>|]/g, '-').slice(0, 80)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    $('logout').addEventListener('click', () => {
+      if (!discardChanges()) return;
+      void operation(async () => { await request('/api/v1/auth/logout', 'POST', {}, undefined, 'auth'); draft = null; location.assign('/login'); });
+    });
+    window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
+
+    const applyTheme = theme => {
+      $('theme-select').value = ['light', 'dark'].includes(theme) ? theme : 'system';
+      if ($('theme-select').value === 'system') delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = $('theme-select').value;
+    };
+    const themeKey = 'mskdsp-platform-theme';
+    try { applyTheme(localStorage.getItem(themeKey)); }
+    catch { applyTheme('system'); }
+    $('theme-select').addEventListener('change', event => {
+      try { localStorage.setItem(themeKey, event.target.value); }
+      catch { /* 存储受限时仍允许切换当前页面主题。 */ }
+      applyTheme(event.target.value);
+    });
+    window.addEventListener('storage', event => {
+      if (event.key === themeKey || event.key === null) applyTheme(event.newValue);
+    });
+    void operation(async () => {
+      const session = await request('/api/v1/auth/session');
+      $('username').textContent = session.username;
+      await loadCatalog();
+      message('');
+    });
+  </script>
+</body>
+</html>

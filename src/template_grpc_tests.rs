@@ -35,13 +35,27 @@ async fn real_rpc_requires_live_bearer_and_reads_current_and_history() {
     let store = TemplateStore::new(dir.path().join("templates")).unwrap();
     let first = store.create(sample()).await.unwrap();
     let id = first["id"].as_str().unwrap();
+    let pcd_store = TemplateStore::pcd(dir.path().join("pcd-templates")).unwrap();
+    let pcd_template: serde_json::Value =
+        serde_json::from_str(include_str!("pcd-solar-converter.json")).unwrap();
+    let mut invalid_block = pcd_template.clone();
+    let length = invalid_block["blocks"][0]["block_data_len"]
+        .as_u64()
+        .unwrap();
+    invalid_block["blocks"][0]["block_data_len"] = serde_json::json!(length + 1);
+    assert!(matches!(
+        pcd_store.create(invalid_block).await,
+        Err(StoreError::Invalid(_))
+    ));
+    pcd_store.seed_pcd(pcd_template.clone()).await.unwrap();
+    pcd_store.seed_pcd(pcd_template.clone()).await.unwrap();
     let mut changed = sample();
     changed["name"] = serde_json::json!("new version");
     store.update(id, 1, changed).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let service = TemplateCatalogService::new(store.clone(), auth.clone());
+    let service = TemplateCatalogService::new(store.clone(), pcd_store.clone(), auth.clone());
     let task = tokio::spawn(async move {
         tonic::transport::Server::builder()
             .add_service(service.server())
@@ -58,6 +72,14 @@ async fn real_rpc_requires_live_bearer_and_reads_current_and_history() {
     assert_eq!(
         client
             .list_templates(proto::ListTemplatesRequest {})
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Unauthenticated
+    );
+    assert_eq!(
+        client
+            .list_pcd_templates(proto::ListTemplatesRequest {})
             .await
             .unwrap_err()
             .code(),
@@ -82,6 +104,43 @@ async fn real_rpc_requires_live_bearer_and_reads_current_and_history() {
         assert_eq!(list.templates.len(), 1);
         assert_eq!(list.templates[0].revision, "2");
         assert_eq!(list.templates[0].name, "new version");
+        let pcd_list = client
+            .list_pcd_templates(request(proto::ListTemplatesRequest {}, token))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(pcd_list.templates.len(), 1);
+        let pcd = &pcd_list.templates[0];
+        assert_ne!(pcd.id, id);
+        let published_points = pcd_template["points"].as_array().unwrap().len()
+            + pcd_template["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|block| block["items"].as_array().unwrap().len())
+                .sum::<usize>();
+        assert_eq!(usize::try_from(pcd.point_count).unwrap(), published_points);
+        let pcd_request = proto::GetTemplateRequest {
+            id: pcd.id.clone(),
+            revision: pcd.revision.clone(),
+        };
+        let pcd_record = client
+            .get_pcd_template(request(pcd_request.clone(), token))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&pcd_record.template_json).unwrap(),
+            pcd_template
+        );
+        assert_eq!(
+            client
+                .get_template(request(pcd_request, token))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::NotFound
+        );
         let historical = client
             .get_template(request(
                 proto::GetTemplateRequest {

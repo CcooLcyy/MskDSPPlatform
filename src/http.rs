@@ -26,6 +26,7 @@ pub fn router(state: HttpState) -> Router {
     Router::new()
         .route("/update", get(update_page))
         .route("/modbus-templates", get(crate::template_http::page))
+        .route("/pcd-templates", get(crate::template_http::pcd_page))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_admin,

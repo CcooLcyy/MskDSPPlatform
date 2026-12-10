@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "protocol": "DLT645",
+  "protocol_variant": "PCD",
+  "name": "户用三相光伏并网箱 PCD 协议转换器",
+  "manufacturer": "",
+  "models": [],
+  "protocol_version": "户用三相光伏并网箱技术规范书 附录 F.6",
+  "notes": [
+    "依据《【安全修订】户用三相光伏并网箱技术规范书》附录 F.6 定义 DI、长度、码制及倍率，参考表 D.1 的业务含义。",
+    "连接的设备序号对应 DI4。00 表示转换器本身，非 00 表示下级设备。请按目标设备支持的范围选点。",
+    "三相电流块原表 DI0 留空。根据同组三个单点 DI0 均为 00 及规约的 FF 通配规则，采用 0202FF00，使用前请核对设备支持。",
+    "运行类参数块和统计块的子项布局尚未明确，本模板使用已确认的单点。设备信息块和地理位置块需要当前下位机尚不支持的三字节 BIN 或完整的无符号 BCD 解码。",
+    "模板包含可写点，添加点表只创建配置。设备类数据块按只读子项配置，适用于按块抄读。"
+  ],
+  "points": [
+    { "tag": "总有功功率", "di": "02030000", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "kW" },
+    { "tag": "总无功功率", "di": "02040000", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "kvar" },
+    { "tag": "总功率因数", "di": "02060000", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.001" },
+    { "tag": "有功运行出力比例", "di": "02F10000", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "%" },
+    { "tag": "无功运行出力比例", "di": "02F10001", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "%" },
+    { "tag": "直流侧电流", "di": "02F10002", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+    { "tag": "直流侧电压", "di": "02F10003", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+    { "tag": "逆变器温度", "di": "02F10004", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "℃" },
+    { "tag": "运行状态字", "di": "02F10005", "data_len": 2, "data_type": "UINT16", "access": "read", "note": "位 0–3 为运行状态，位 4 为通信在线，位 5 为逆变器故障，位 6 为远程运维，位 12 为停电。" },
+    { "tag": "日发电量", "di": "03810501", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "kWh", "note": "当前有符号 BCD 解码仅覆盖非负值 0 至 799999.99 kWh。" },
+    { "tag": "年发电量", "di": "03810503", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "kWh", "note": "当前有符号 BCD 解码仅覆盖非负值 0 至 799999.99 kWh。" },
+    { "tag": "生产日期", "di": "04000101", "data_len": 10, "data_type": "STRING", "access": "readwrite" },
+    { "tag": "软件版本", "di": "04000102", "data_len": 10, "data_type": "STRING", "access": "readwrite" },
+    { "tag": "硬件版本", "di": "04000103", "data_len": 10, "data_type": "STRING", "access": "readwrite" },
+    { "tag": "三相输出", "di": "0400010E", "data_len": 1, "data_type": "BOOL", "access": "readwrite", "note": "0 为单相，1 为三相。" },
+    { "tag": "额定有功功率", "di": "0400010F", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kW" },
+    { "tag": "最大有功功率", "di": "04000110", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kW" },
+    { "tag": "最大无功功率", "di": "04000111", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kvar" },
+    { "tag": "最大视在功率", "di": "04000112", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kVA" },
+    { "tag": "有功控制模式", "di": "04000113", "data_len": 2, "data_type": "UINT16", "access": "readwrite", "note": "按原表保留二进制模式值。" },
+    { "tag": "光伏板装机容量", "di": "04000117", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kWp" },
+    { "tag": "发电方式", "di": "04000118", "data_len": 2, "data_type": "UINT16", "access": "readwrite", "note": "0 为余量上网，1 为全量上网。" },
+    { "tag": "可调可控", "di": "04000119", "data_len": 2, "data_type": "UINT16", "access": "readwrite", "note": "按原表保留二进制模式值。" },
+    { "tag": "转换器时间", "di": "04020102", "data_len": 3, "data_type": "BCD", "access": "readwrite", "note": "hhmmss 数字编码。" },
+    { "tag": "分钟冻结间隔时间", "di": "04050301", "data_len": 1, "data_type": "BCD", "access": "readwrite", "unit": "min", "note": "原表规定范围为 1 至 60 分钟。" },
+    { "tag": "自动采集投退", "di": "04080101", "data_len": 1, "data_type": "BOOL", "access": "readwrite", "note": "0 关闭，1 开启。适用于转换器本身。" },
+    { "tag": "自动采集间隔", "di": "04080102", "data_len": 1, "data_type": "BCD", "access": "readwrite", "unit": "min", "note": "适用于转换器本身。当前有符号 BCD 解码覆盖非负值 0 至 79 分钟。" },
+    { "tag": "分钟冻结次数", "di": "05300000", "data_len": 3, "data_type": "BCD", "access": "read", "unit": "次", "note": "当前有符号 BCD 解码覆盖非负值 0 至 799999 次。" },
+    { "tag": "逆变器开关机控制", "di": "06010701", "data_len": 1, "data_type": "BOOL", "access": "readwrite", "note": "0 关机，1 开机。" },
+    { "tag": "逆变器远程控制使能", "di": "06010702", "data_len": 1, "data_type": "BOOL", "access": "readwrite", "note": "0 关闭，1 使能。" },
+    { "tag": "有功功率设定值", "di": "06010801", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kW" },
+    { "tag": "有功功率百分比", "di": "06010802", "data_len": 2, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.1", "unit": "%", "note": "以额定出力为基数。" },
+    { "tag": "无功功率设定值", "di": "06010803", "data_len": 4, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "unit": "kvar" },
+    { "tag": "无功功率百分比", "di": "06010804", "data_len": 2, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.1", "unit": "%" },
+    { "tag": "无功功率百分比调节量", "di": "06010805", "data_len": 2, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.1", "unit": "%", "note": "相对当前出力的调节量。" },
+    { "tag": "功率因数控制", "di": "06010806", "data_len": 2, "data_type": "BCD", "access": "readwrite", "scale_decimal": "0.001", "note": "规约允许的工程量范围为 (-1, -0.8] 或 [0.8, 1]。" }
+  ],
+  "blocks": [
+    {
+      "name": "三相电压",
+      "block_di": "0201FF00",
+      "block_data_len": 9,
+      "items": [
+        { "tag": "A相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "B相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "C相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" }
+      ]
+    },
+    {
+      "name": "三相电流",
+      "block_di": "0202FF00",
+      "block_data_len": 12,
+      "items": [
+        { "tag": "A相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "B相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "C相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" }
+      ]
+    },
+    {
+      "name": "设备基础信息",
+      "block_di": "040000FF",
+      "block_data_len": 144,
+      "items": [
+        { "tag": "设备名称", "data_len": 32, "data_type": "STRING", "access": "read" },
+        { "tag": "设备类型", "data_len": 24, "data_type": "STRING", "access": "read" },
+        { "tag": "设备型号", "data_len": 32, "data_type": "STRING", "access": "read" },
+        { "tag": "设备生产制造商", "data_len": 32, "data_type": "STRING", "access": "read" },
+        { "tag": "设备ID", "data_len": 24, "data_type": "STRING", "access": "read" }
+      ]
+    },
+    {
+      "name": "上1次分钟冻结记录",
+      "block_di": "05300001",
+      "block_data_len": 51,
+      "items": [
+        { "tag": "最近冻结时间", "data_len": 5, "data_type": "BCD", "access": "read", "note": "YYMMDDhhmm 数字编码。当前有符号 BCD 解码适用于 YY 低于 80 的记录。" },
+        { "tag": "最近冻结A相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "最近冻结B相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "最近冻结C相电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "最近冻结A相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "最近冻结B相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "最近冻结C相电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "最近冻结总有功功率", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "kW" },
+        { "tag": "最近冻结总无功功率", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "kvar" },
+        { "tag": "最近冻结总功率因数", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.001" },
+        { "tag": "最近冻结有功运行出力比例", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "%" },
+        { "tag": "最近冻结无功运行出力比例", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "%" },
+        { "tag": "最近冻结直流侧电流", "data_len": 4, "data_type": "BCD", "access": "read", "scale_decimal": "0.001", "unit": "A" },
+        { "tag": "最近冻结直流侧电压", "data_len": 3, "data_type": "BCD", "access": "read", "scale_decimal": "0.01", "unit": "V" },
+        { "tag": "最近冻结逆变器温度", "data_len": 2, "data_type": "BCD", "access": "read", "scale_decimal": "0.1", "unit": "℃" },
+        { "tag": "最近冻结运行状态字", "data_len": 2, "data_type": "UINT16", "access": "read", "note": "保留状态原始字。" }
+      ]
+    }
+  ]
+}

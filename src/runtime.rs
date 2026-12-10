@@ -63,6 +63,13 @@ impl PlatformRuntime {
             .initialize()
             .await
             .with_context(|| format!("初始化点表数据库失败：{}", templates_directory.display()))?;
+        let pcd = crate::modbus_templates::TemplateStore::pcd(data_root.join("pcd-templates"))
+            .context("初始化 PCD 点表存储失败")?;
+        let pcd_initial_template = serde_json::from_str(include_str!("pcd-solar-converter.json"))
+            .context("读取内置 PCD 模板失败")?;
+        pcd.seed_pcd(pcd_initial_template)
+            .await
+            .context("初始化 PCD 点表数据库失败")?;
         let software_directory = data_root.join("software");
         let maximum_package_bytes = self.config.software.max_package_bytes;
         let software = tokio::task::spawn_blocking(move || {
@@ -111,6 +118,10 @@ impl PlatformRuntime {
                 http_state.clone(),
                 templates.clone(),
             ))
+            .merge(crate::template_http::pcd_router(
+                http_state.clone(),
+                pcd.clone(),
+            ))
             .merge(crate::software::http::router(
                 http_state,
                 software.clone(),
@@ -122,8 +133,11 @@ impl PlatformRuntime {
         let grpc_addr = self.config.server.grpc_addr;
         let grpc_service =
             AgentGrpcService::new(self.sessions.clone(), protocol_version, client_auth.clone());
-        let template_catalog =
-            crate::template_grpc::TemplateCatalogService::new(templates.clone(), client_auth);
+        let template_catalog = crate::template_grpc::TemplateCatalogService::new(
+            templates.clone(),
+            pcd.clone(),
+            client_auth,
+        );
         let software_publisher = crate::software::grpc::PublishGrpcService::new(
             software.clone(),
             self.config.software.publisher_token_sha256.clone(),
@@ -191,6 +205,14 @@ impl PlatformRuntime {
             },
             Duration::from_secs(3600),
             cleanup_shutdown,
+        ));
+        maintenance.spawn(run_trash_maintenance(
+            move || {
+                let pcd = pcd.clone();
+                async move { pcd.purge_expired().await }
+            },
+            Duration::from_secs(3600),
+            shutdown_tx.subscribe(),
         ));
         maintenance.spawn(run_software_maintenance(
             software,

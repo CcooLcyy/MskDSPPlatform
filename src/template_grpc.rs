@@ -16,11 +16,12 @@ pub const MAX_GRPC_BYTES: usize = 12 * 1024 * 1024;
 #[derive(Clone)]
 pub struct TemplateCatalogService {
     store: TemplateStore,
+    pcd: TemplateStore,
     auth: ClientAuth,
 }
 impl TemplateCatalogService {
-    pub fn new(store: TemplateStore, auth: ClientAuth) -> Self {
-        Self { store, auth }
+    pub fn new(store: TemplateStore, pcd: TemplateStore, auth: ClientAuth) -> Self {
+        Self { store, pcd, auth }
     }
     pub fn server(self) -> TemplateCatalogServer<Self> {
         TemplateCatalogServer::new(self)
@@ -98,60 +99,87 @@ impl TemplateCatalog for TemplateCatalogService {
         request: Request<proto::ListTemplatesRequest>,
     ) -> Result<Response<proto::ListTemplatesResponse>, Status> {
         self.authenticate(&request).await?;
-        let records = self.store.list().await.map_err(storage)?;
-        if records.len() > 1000 {
-            return Err(Status::resource_exhausted("模板目录超过 1000 张上限"));
-        }
-        let response = proto::ListTemplatesResponse {
-            templates: records
-                .into_iter()
-                .map(summary)
-                .collect::<Result<_, _>>()
-                .map_err(Status::data_loss)?,
-        };
-        if response.encoded_len() > MAX_GRPC_BYTES {
-            return Err(Status::resource_exhausted("模板目录超过消息上限"));
-        }
-        Ok(Response::new(response))
+        list(&self.store).await
     }
+
     async fn get_template(
         &self,
         request: Request<proto::GetTemplateRequest>,
     ) -> Result<Response<proto::TemplateRecord>, Status> {
         self.authenticate(&request).await?;
-        let request = request.into_inner();
-        let record = if request.revision.is_empty() {
-            self.store.get(&request.id).await
-        } else {
-            let revision = request
-                .revision
-                .parse::<u64>()
-                .ok()
-                .filter(|value| *value > 0 && value.to_string() == request.revision)
-                .ok_or_else(|| Status::invalid_argument("模板版本必须为正整数十进制字符串"))?;
-            self.store.get_revision(&request.id, revision).await
-        }
-        .map_err(storage)?;
-        let response = proto::TemplateRecord {
-            id: record["id"]
-                .as_str()
-                .ok_or_else(|| Status::data_loss("点表记录损坏"))?
-                .into(),
-            revision: record["revision"]
-                .as_u64()
-                .ok_or_else(|| Status::data_loss("点表版本损坏"))?
-                .to_string(),
-            template_json: serde_json::to_string(&record["template"])
-                .map_err(|_| Status::data_loss("点表内容损坏"))?,
-            created_at: record["created_at"]
-                .as_u64()
-                .ok_or_else(|| Status::data_loss("点表时间损坏"))?,
-            updated_at: record["updated_at"]
-                .as_u64()
-                .ok_or_else(|| Status::data_loss("点表时间损坏"))?,
-        };
-        Ok(Response::new(response))
+        get(&self.store, request.into_inner()).await
     }
+
+    async fn list_pcd_templates(
+        &self,
+        request: Request<proto::ListTemplatesRequest>,
+    ) -> Result<Response<proto::ListTemplatesResponse>, Status> {
+        self.authenticate(&request).await?;
+        list(&self.pcd).await
+    }
+
+    async fn get_pcd_template(
+        &self,
+        request: Request<proto::GetTemplateRequest>,
+    ) -> Result<Response<proto::TemplateRecord>, Status> {
+        self.authenticate(&request).await?;
+        get(&self.pcd, request.into_inner()).await
+    }
+}
+
+async fn list(store: &TemplateStore) -> Result<Response<proto::ListTemplatesResponse>, Status> {
+    let records = store.list().await.map_err(storage)?;
+    if records.len() > 1000 {
+        return Err(Status::resource_exhausted("模板目录超过 1000 张上限"));
+    }
+    let response = proto::ListTemplatesResponse {
+        templates: records
+            .into_iter()
+            .map(summary)
+            .collect::<Result<_, _>>()
+            .map_err(Status::data_loss)?,
+    };
+    if response.encoded_len() > MAX_GRPC_BYTES {
+        return Err(Status::resource_exhausted("模板目录超过消息上限"));
+    }
+    Ok(Response::new(response))
+}
+
+async fn get(
+    store: &TemplateStore,
+    request: proto::GetTemplateRequest,
+) -> Result<Response<proto::TemplateRecord>, Status> {
+    let record = if request.revision.is_empty() {
+        store.get(&request.id).await
+    } else {
+        let revision = request
+            .revision
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0 && value.to_string() == request.revision)
+            .ok_or_else(|| Status::invalid_argument("模板版本必须为正整数十进制字符串"))?;
+        store.get_revision(&request.id, revision).await
+    }
+    .map_err(storage)?;
+    let response = proto::TemplateRecord {
+        id: record["id"]
+            .as_str()
+            .ok_or_else(|| Status::data_loss("点表记录损坏"))?
+            .into(),
+        revision: record["revision"]
+            .as_u64()
+            .ok_or_else(|| Status::data_loss("点表版本损坏"))?
+            .to_string(),
+        template_json: serde_json::to_string(&record["template"])
+            .map_err(|_| Status::data_loss("点表内容损坏"))?,
+        created_at: record["created_at"]
+            .as_u64()
+            .ok_or_else(|| Status::data_loss("点表时间损坏"))?,
+        updated_at: record["updated_at"]
+            .as_u64()
+            .ok_or_else(|| Status::data_loss("点表时间损坏"))?,
+    };
+    Ok(Response::new(response))
 }
 
 #[cfg(test)]

@@ -428,6 +428,15 @@ fn finish_cleanup(root: &Path, database: &Connection) -> Result<(), StoreError> 
 
 fn insert(database: &Connection, record: &Value) -> Result<(), StoreError> {
     let template = &record["template"];
+    let point_count = template["points"].as_array().unwrap().len()
+        + template["blocks"].as_array().map_or(0, |blocks| {
+            blocks
+                .iter()
+                .map(|block| block["items"].as_array().unwrap().len())
+                .sum::<usize>()
+        });
+    // PCD 不含地址基准，使用 SQLite 既有摘要列的默认值保存元数据。
+    let address_base = template["address_base"].as_f64().unwrap_or(0.0) as u64;
     database.execute(
         "INSERT INTO templates(id,revision,created_at,updated_at,name,manufacturer,models_json,protocol_version,address_base,point_count,template_json)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
@@ -435,7 +444,7 @@ fn insert(database: &Connection, record: &Value) -> Result<(), StoreError> {
             number(record["created_at"].as_u64().unwrap()), number(record["updated_at"].as_u64().unwrap()),
             template["name"].as_str().unwrap(), template["manufacturer"].as_str().unwrap(),
             serde_json::to_string(&template["models"]).map_err(storage)?, template["protocol_version"].as_str().unwrap(),
-            template["address_base"].as_f64().unwrap() as u64, template["points"].as_array().unwrap().len() as u64,
+            address_base, point_count,
             serde_json::to_string(template).map_err(storage)?]
     ).map_err(storage)?;
     snapshot(database, record)?;
@@ -473,28 +482,37 @@ pub(super) fn list(database: &mut Connection) -> Result<Vec<Value>, StoreError> 
     }).collect()
 }
 
-pub(super) fn get(database: &Connection, id: &str) -> Result<Value, StoreError> {
-    get_stored(database, id, false)
+pub(super) fn get(
+    database: &Connection,
+    id: &str,
+    validate: TemplateValidator,
+) -> Result<Value, StoreError> {
+    get_stored(database, id, false, validate)
 }
 
 pub(super) fn get_revision(
     database: &Connection,
     id: &str,
     revision: u64,
+    validate: TemplateValidator,
 ) -> Result<Value, StoreError> {
     let row = database.query_row("SELECT created_at,updated_at,template_json FROM template_history WHERE id=?1 AND revision=?2", params![id,number(revision)], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional().map_err(storage)?.ok_or(StoreError::NotFound)?;
     if row.2.len() > MAX_TEMPLATE_BYTES {
         return Err(storage("数据库点表内容超过大小上限"));
     }
     let template: Value = serde_json::from_str(&row.2).map_err(storage)?;
-    validate_template(&template)
-        .map_err(|error| storage(format!("数据库历史点表内容损坏：{error}")))?;
+    validate(&template).map_err(|error| storage(format!("数据库历史点表内容损坏：{error}")))?;
     Ok(
         json!({"id":id,"revision":revision,"created_at":parse_number(row.0)?,"updated_at":parse_number(row.1)?,"template":template}),
     )
 }
 
-fn get_stored(database: &Connection, id: &str, trash: bool) -> Result<Value, StoreError> {
+fn get_stored(
+    database: &Connection,
+    id: &str,
+    trash: bool,
+    validate: TemplateValidator,
+) -> Result<Value, StoreError> {
     let row = database
         .query_row(
             if trash {
@@ -519,8 +537,7 @@ fn get_stored(database: &Connection, id: &str, trash: bool) -> Result<Value, Sto
         return Err(storage("数据库点表内容超过大小上限"));
     }
     let template: Value = serde_json::from_str(&row.3).map_err(storage)?;
-    validate_template(&template)
-        .map_err(|error| storage(format!("数据库点表内容损坏：{error}")))?;
+    validate(&template).map_err(|error| storage(format!("数据库点表内容损坏：{error}")))?;
     Ok(
         json!({"id":id,"revision":parse_number(row.0)?,"created_at":parse_number(row.1)?,"updated_at":parse_number(row.2)?,"template":template}),
     )
@@ -545,16 +562,37 @@ pub(super) fn create(database: &mut Connection, template: Value) -> Result<Value
     Ok(record)
 }
 
+pub(super) fn seed_pcd(database: &mut Connection, template: Value) -> Result<(), StoreError> {
+    let transaction = database
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let inserted = transaction
+        .execute(
+            "INSERT OR IGNORE INTO storage_meta(key,value) VALUES ('pcd_initial_template','imported')",
+            [],
+        )
+        .map_err(storage)?;
+    if inserted == 1 {
+        let id = Uuid::new_v4().to_string();
+        let timestamp = now_millis()?;
+        let record = json!({"id":id,"revision":1,"created_at":timestamp,"updated_at":timestamp,"template":template});
+        insert(&transaction, &record)?;
+        tracing::info!(id, "PCD 协议转换器模板已初始化");
+    }
+    transaction.commit().map_err(storage)
+}
+
 pub(super) fn update(
     database: &mut Connection,
     id: &str,
     revision: u64,
     template: Value,
+    validate: TemplateValidator,
 ) -> Result<Value, StoreError> {
     let transaction = database
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let old = get(&transaction, id)?;
+    let old = get(&transaction, id, validate)?;
     if old["revision"].as_u64() != Some(revision) {
         return Err(StoreError::Conflict);
     }
@@ -575,8 +613,13 @@ pub(super) fn update(
     Ok(record)
 }
 
-pub(super) fn delete(database: &mut Connection, id: &str, revision: u64) -> Result<(), StoreError> {
-    delete_with_time(database, id, revision, None)
+pub(super) fn delete(
+    database: &mut Connection,
+    id: &str,
+    revision: u64,
+    validate: TemplateValidator,
+) -> Result<(), StoreError> {
+    delete_with_time(database, id, revision, None, validate)
 }
 
 #[cfg(test)]
@@ -586,7 +629,7 @@ pub(super) fn delete_at(
     revision: u64,
     now: u64,
 ) -> Result<(), StoreError> {
-    delete_with_time(database, id, revision, Some(now))
+    delete_with_time(database, id, revision, Some(now), validate_template)
 }
 
 fn delete_with_time(
@@ -594,6 +637,7 @@ fn delete_with_time(
     id: &str,
     revision: u64,
     now: Option<u64>,
+    validate: TemplateValidator,
 ) -> Result<(), StoreError> {
     let transaction = database
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -616,7 +660,7 @@ fn delete_with_time(
         .checked_add(TRASH_RETENTION_MILLIS)
         .ok_or_else(|| storage("回收站到期时间超出支持范围"))?;
     transaction.execute("INSERT INTO trash SELECT id,?2,created_at,updated_at,name,manufacturer,models_json,protocol_version,address_base,point_count,template_json,?3,?4 FROM templates WHERE id=?1", params![id, number(next), number(deleted_at), number(expires_at)]).map_err(storage)?;
-    snapshot(&transaction, &get_stored(&transaction, id, true)?)?;
+    snapshot(&transaction, &get_stored(&transaction, id, true, validate)?)?;
     transaction
         .execute(
             "DELETE FROM templates WHERE id=?1 AND revision=?2",
@@ -707,8 +751,9 @@ pub(super) fn restore(
     database: &mut Connection,
     id: &str,
     revision: u64,
+    validate: TemplateValidator,
 ) -> Result<Value, StoreError> {
-    restore_with_time(database, id, revision, None)
+    restore_with_time(database, id, revision, None, validate)
 }
 
 #[cfg(test)]
@@ -718,7 +763,7 @@ pub(super) fn restore_at(
     revision: u64,
     now: u64,
 ) -> Result<Value, StoreError> {
-    restore_with_time(database, id, revision, Some(now))
+    restore_with_time(database, id, revision, Some(now), validate_template)
 }
 
 fn restore_with_time(
@@ -726,6 +771,7 @@ fn restore_with_time(
     id: &str,
     revision: u64,
     now: Option<u64>,
+    validate: TemplateValidator,
 ) -> Result<Value, StoreError> {
     let mut transaction = database
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -735,7 +781,7 @@ fn restore_with_time(
     // 恢复使用保存点；恢复失败只回滚恢复本身，过期清理仍然提交。
     let savepoint = transaction.savepoint().map_err(storage)?;
     let result = (|| {
-        let old = get_stored(&savepoint, id, true)?;
+        let old = get_stored(&savepoint, id, true, validate)?;
         if old["revision"].as_u64() != Some(revision) {
             return Err(StoreError::Conflict);
         }
