@@ -36,26 +36,22 @@
 #message, #create-error, #batch-error { overflow-wrap: anywhere; }
 #message:empty { display: none; }
 .panel-body > p { color: var(--muted); }
-.region-filter { padding: 11px 9px; }
-.region-filter h2 { margin: 0 4px 8px; font-size: 14px; }
-.region-navigation { max-height: 32rem; overflow: auto; }
-.region-navigation ul { list-style: none; padding: 0; margin: 0; }
-.region-navigation li ul { margin-left: 12px; padding-left: 4px; border-left: 1px solid var(--border); }
-.region-navigation button { width: 100%; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; font-size: 13px; }
-.region-navigation button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--link); }
-.device-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 12px 14px; }
-.device-toolbar h2 { overflow-wrap: anywhere; }
-.device-total { color: var(--muted); font-size: 12px; font-weight: 400; margin-inline-start: 8px; }
-.device-filters { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; }
-.device-filters input { width: min(100%, 245px); }
-.device-filters select { width: auto; }
+.device-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.device-workspace:has(#editor:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(350px, 34%, 480px); }
+.device-list { min-width: 0; }
+.device-view-count { margin-inline-start: 5px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.device-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
+.device-toolbar input { width: min(100%, 260px); }
+.device-toolbar select { width: min(100%, 240px); text-overflow: ellipsis; }
+#region-list-unavailable { margin: 0 14px 12px; }
 .device-table tbody tr:hover { background: var(--subtle); }
 .device-table tbody tr.is-selected { background: var(--selected); }
 .device-table .device-select { width: 1%; padding-right: 0; }
 .device-select input { width: auto; margin: 0; }
-.device-name { min-width: 145px; max-width: 480px; overflow-wrap: anywhere; font-weight: 600; }
-.device-region { min-width: 8em; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
-.device-id { display: flex; align-items: center; gap: 8px; }
+.device-table .device-identity { min-width: 145px; max-width: 480px; }
+.device-name { padding: 2px 0; color: var(--link); text-align: left; overflow-wrap: anywhere; }
+.device-region { min-width: 7em; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
+.device-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .device-id code { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .copy-device-id { padding: 3px 7px; font-size: 12px; font-weight: 400; }
 .device-status { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 4px; background: var(--subtle); white-space: nowrap; color: var(--muted); font-size: 11px; }
@@ -64,26 +60,29 @@
 .device-status.online::before { background: currentColor; }
 .device-status.disabled { color: var(--warning); }
 .manage-device { color: var(--link); white-space: nowrap; }
+.device-table :is(th, td):last-child { text-align: end; }
 body:has(dialog[open]) { overflow: hidden; }
-.editor-dialog { width: min(920px, calc(100% - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); overflow: hidden; }
-.editor-dialog[open] { display: flex; flex-direction: column; }
-.editor-dialog::backdrop { background: rgb(0 0 0 / .55); }
-.editor-content { min-height: 0; padding: 24px; overflow-y: auto; overscroll-behavior: contain; }
-.editor-dialog .editor-heading { margin: 0; padding: 20px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.device-editor { position: sticky; top: 12px; min-width: 0; max-height: calc(100dvh - 24px); overflow-y: auto; border-inline-start: 1px solid var(--border); border-radius: 0 8px 8px 0; background: var(--subtle); }
+.editor-heading { display: flex; align-items: flex-start; gap: 12px; padding: 16px; border-bottom: 1px solid var(--border); }
+.editor-content { min-width: 0; padding: 16px; }
 #editor-message:empty { display: none; }
-#editor-message { margin: 0 0 20px; overflow-wrap: anywhere; }
-.editor-heading { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+#editor-message { margin: 0 0 12px; overflow-wrap: anywhere; }
+.editor-heading button { flex-shrink: 0; }
 .editor-heading > div { flex: 1; min-width: 0; }
 #selected-title, #selected-id { overflow-wrap: anywhere; }
-#selected-id { margin: 5px 0 0; font: 12px/1.6 monospace; color: var(--muted); }
-.edit-device-form { grid-template-columns: minmax(180px, 400px) auto; align-items: end; justify-content: start; padding-bottom: 24px; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
-.edit-device-form .check-label { align-self: center; margin-top: 22px; font-size: 14px; }
-.edit-device-form .check-label input { margin: 0; }
+.editor-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 5px; }
+#selected-id { font: 12px/1.6 monospace; color: var(--muted); }
+#editor .account-tabs { padding-inline: 0; }
+.edit-device-form { grid-template-columns: minmax(0, 1fr); }
+.edit-device-form .check-label { font-size: 14px; }
 .region-fields { min-width: 0; padding: 0; border: 0; margin: 16px 0 0; }
 .edit-device-form .region-fields { grid-column: 1 / -1; margin-top: 0; }
 .region-fields legend { padding: 0; margin-bottom: 8px; }
 .region-pickers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.editor-actions { justify-content: space-between; margin-top: 24px; }
+.edit-device-form .region-pickers { grid-template-columns: minmax(0, 1fr); }
+.editor-section { padding-top: 14px; }
+.editor-actions { justify-content: space-between; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+#credential-panel { margin-bottom: 12px; }
 .create-dialog { width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 28px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); overflow-y: auto; }
 .create-dialog::backdrop { background: rgb(0 0 0 / .55); }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -99,71 +98,100 @@ body:has(dialog[open]) { overflow: hidden; }
 .credential-row input { flex: 1; }
 .credential-row button { flex-shrink: 0; }
 #grants > div { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-#grants > div > span { flex: 1; min-width: 180px; }
+#grants > div > span { flex: 1; min-width: min(155px, 100%); overflow-wrap: anywhere; }
 .legacy-grant:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; color: var(--muted); font-size: 13px; }
 .legacy-grant button { padding: 4px 8px; font-size: inherit; }
-@media (max-width: 760px) {
-  .region-navigation { max-height: 15rem; }
-  .editor-content { padding: 18px; }
-  .editor-dialog .editor-heading { padding: 18px; }
-  .device-filters input { flex: 1; width: 100%; }
-  .device-filters select { width: 112px; }
-  .edit-device-form { grid-template-columns: 1fr; }
-  .edit-device-form .check-label { margin-top: 0; }
-  .edit-device-form button { justify-self: start; }
-  .credential-row { flex-wrap: wrap; }
-  .credential-row input { flex-basis: 180px; }
+@media (max-width: 960px) {
+  .device-workspace:has(#editor:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .device-editor { position: static; max-height: none; overflow: visible; border-inline-start: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 }
 @media (max-width: 600px) {
+  .device-toolbar :is(input, select) { width: 100%; }
   .device-table thead { display: none; }
   .device-table tbody { display: block; }
   .device-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .device-table tbody tr:last-child { border-bottom: 0; }
   .device-table td { padding: 6px 9px; border: 0; }
-  .device-table .device-select { grid-column: 1; grid-row: 1 / 4; width: auto; }
-  .device-table .device-name { min-width: 0; grid-column: 2; grid-row: 1; }
-  .device-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
-  .device-table .device-region { grid-column: 2; grid-row: 3; min-width: 0; }
-  .device-table td:nth-child(5) { grid-column: 3; grid-row: 1; align-self: start; }
-  .device-table td:nth-child(6) { grid-column: 3; grid-row: 2; align-self: center; }
-  .device-id { flex-wrap: wrap; gap: 4px; }
+  .device-table .device-select { grid-column: 1; grid-row: 1 / 3; width: auto; }
+  .device-table .device-identity { min-width: 0; grid-column: 2; grid-row: 1; }
+  .device-table .device-region { grid-column: 2; grid-row: 2; min-width: 0; }
+  .device-table td:nth-child(4) { grid-column: 3; grid-row: 1; align-self: start; text-align: end; }
+  .device-table td:last-child { grid-column: 3; grid-row: 2; align-self: start; }
   .device-id code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
-@media (max-width: 430px) { .region-pickers { grid-template-columns: 1fr; } }
+@media (max-width: 430px) {
+  .region-pickers { grid-template-columns: 1fr; }
+  .credential-row { flex-wrap: wrap; }
+  .credential-row input { flex-basis: 180px; }
+}
 </style><title>MskDSP · 设备管理</title></head><body><div class="app-shell"><header class="app-topbar"><a class="app-brand" href="/modbus-templates"><span class="brand-mark" aria-hidden="true">M</span><span><span class="brand-name">MskDSP</span><span class="brand-caption">平台管理</span></span></a><nav class="app-nav" aria-label="平台功能"><a class="nav-item" href="/modbus-templates">点表工作台</a><a class="nav-item" href="/software">软件管理</a><a class="nav-item" href="/devices" aria-current="page">设备管理</a><a class="nav-item" href="/accounts">账号管理</a><a class="nav-item" href="/update">平台维护</a></nav><div class="account-actions"><label class="theme-control" for="theme-select"><span class="visually-hidden">外观</span><select id="theme-select" aria-label="页面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><details class="account-menu"><summary aria-label="账号菜单"><span id="username"></span></summary><div class="account-menu-body"><button id="logout" class="quiet" type="button">退出登录</button></div></details></div></header><main class="page-content">
 <div class="page-heading">
   <div><h1>设备管理</h1><p class="page-summary">管理现场下位机、归属地区和访问权限</p></div>
   <div class="page-actions"><button id="refresh" type="button">刷新列表</button><button id="open-create" class="primary" type="button">＋ 添加设备</button></div>
 </div>
 <p id="message" class="status-banner" role="status" aria-live="polite">正在加载设备…</p>
-<div class="workspace-split">
-<aside class="panel workspace-sidebar region-filter" aria-labelledby="region-heading">
-  <h2 id="region-heading">设备地区</h2>
-  <nav class="region-navigation" aria-labelledby="region-heading">
-    <ul>
-      <li><button id="region-all" class="quiet" type="button" aria-pressed="true">全部设备</button></li>
-      <li><button id="region-unassigned" class="quiet" type="button" aria-pressed="false">未归类</button></li>
-    </ul>
-    <ul id="region-tree"></ul>
-  </nav>
-  <p id="region-list-unavailable" class="hint" hidden>地区目录暂不可用。刷新列表可重试。</p>
-</aside>
-<section class="panel" aria-labelledby="devices-title">
-  <div class="device-toolbar">
-    <h2 id="devices-title"><span id="current-region">全部设备</span><span id="device-total" class="device-total"></span></h2>
-    <button id="open-batch" type="button" hidden>批量归类</button>
-    <div class="device-filters">
-      <input id="device-search" type="search" placeholder="搜索设备名称或 ID" aria-label="搜索设备名称或 ID">
-      <select id="device-status" aria-label="筛选设备状态"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="disabled">已禁用</option></select>
-    </div>
+<div class="panel device-workspace">
+<section class="device-list" aria-label="设备列表">
+  <div class="account-tabs" role="group" aria-label="设备状态">
+    <button id="view-all" type="button" aria-pressed="true">全部 <span id="view-count-all" class="device-view-count"></span></button>
+    <button id="view-online" type="button" aria-pressed="false">在线 <span id="view-count-online" class="device-view-count"></span></button>
+    <button id="view-offline" type="button" aria-pressed="false">离线 <span id="view-count-offline" class="device-view-count"></span></button>
+    <button id="view-disabled" type="button" aria-pressed="false">已禁用 <span id="view-count-disabled" class="device-view-count"></span></button>
   </div>
+  <div class="device-toolbar">
+    <input id="device-search" type="search" placeholder="搜索设备名称或 ID" aria-label="搜索设备名称或 ID">
+    <select id="region-filter" aria-label="筛选地区"><option value="[]">全部地区</option><option value="null">未归类</option></select>
+    <button id="open-batch" type="button" hidden>批量归类</button>
+  </div>
+  <p id="region-list-unavailable" class="hint" hidden>地区目录暂不可用。刷新列表可重试。</p>
   <div class="table-scroll"><table class="data-table device-table" aria-label="现场设备列表">
-    <thead><tr><th scope="col" class="device-select">选择</th><th scope="col">设备名称</th><th scope="col">设备 ID</th><th scope="col">归属地区</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+    <thead><tr><th scope="col" class="device-select"><span class="visually-hidden">选择设备</span></th><th scope="col">设备 / ID</th><th scope="col">归属地区</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
     <tbody id="devices"></tbody>
   </table></div>
   <div id="device-empty" class="empty-state" hidden><strong id="empty-title">暂无现场设备</strong><span id="empty-hint">点击右上角「添加设备」，接入第一台下位机。</span></div>
   <div id="device-count" class="table-footer" role="status" aria-live="polite"></div>
 </section>
+<aside id="editor" class="device-editor" aria-labelledby="selected-title" aria-describedby="selected-id" hidden>
+  <div class="editor-heading">
+    <div><h2 id="selected-title" tabindex="-1"></h2><div class="editor-meta"><span id="selected-id"></span><span id="selected-status" hidden></span></div></div>
+    <button id="close-editor" class="quiet" type="button" aria-label="关闭设备详情">✕</button>
+  </div>
+  <div class="editor-content">
+    <p id="editor-message" class="status-banner"></p>
+    <section id="credential-panel" class="panel panel-body" hidden>
+      <h3>设备接入配置</h3><p>请将设备 ID 和令牌填入下位机的平台接入配置。令牌仅显示这一次，请及时复制保存；轮换后旧凭据和现有连接立即失效。</p>
+      <div class="credential-fields">
+        <div><label for="credential-name">设备名称</label><div class="credential-row"><input id="credential-name" readonly><button id="copy-name" type="button">复制名称</button></div></div>
+        <div><label for="credential-id">设备 ID</label><div class="credential-row"><input id="credential-id" readonly autocomplete="off"><button id="copy-id" type="button">复制 ID</button></div></div>
+        <div><label for="credential">设备令牌</label><div class="credential-row"><input id="credential" type="password" readonly autocomplete="off"><button id="copy-token" type="button">复制令牌</button></div></div>
+      </div>
+      <div class="actions"><button id="reveal" type="button">显示 / 隐藏令牌</button><button id="copy-config" type="button">复制接入配置</button><button id="dismiss" type="button">已保存，清除显示</button></div>
+    </section>
+    <div id="settings-fields" hidden>
+      <div class="account-tabs" role="group" aria-label="设备详情分区">
+        <button id="editor-info-tab" type="button" aria-pressed="true" aria-controls="editor-info">基本信息</button>
+        <button id="editor-access-tab" type="button" aria-pressed="false" aria-controls="editor-access">账号权限</button>
+      </div>
+      <div id="editor-info" class="editor-section">
+        <form id="edit-form" class="form-grid edit-device-form" novalidate><label>设备名称<input id="display-name" required maxlength="128"></label><label class="check-label"><input id="enabled" type="checkbox">启用设备</label>
+          <fieldset id="edit-region" class="region-fields"><legend>归属地区</legend>
+            <div class="region-pickers">
+              <select id="edit-province" aria-label="省级地区"></select>
+              <select id="edit-city" aria-label="市级地区"></select>
+              <select id="edit-district" aria-label="区县（选填）"></select>
+            </div>
+            <p id="edit-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
+          </fieldset>
+        </form>
+      </div>
+      <div id="editor-access" class="editor-section" hidden>
+        <p class="hint">上位机管理员自动拥有全部已启用设备的远程访问权限。运维人员按设备授权。远程访问包含模块配置与控制，以及设备已开放的 SSH / 纵密维护服务。SSH 登录仍需设备系统账号认证。已生效的原单项授权继续有效，勾选远程访问并保存可授予完整权限。</p>
+        <div id="grants"></div>
+      </div>
+      <div class="actions editor-actions"><button id="save-device" class="primary" type="submit" form="edit-form">保存修改</button><div class="actions"><button id="rotate" type="button">轮换接入令牌</button><button id="delete" class="danger" type="button">删除设备</button></div></div>
+    </div>
+  </div>
+</aside>
 </div>
 <dialog id="create-dialog" class="create-dialog" aria-labelledby="create-title" aria-describedby="create-description">
   <div class="dialog-heading"><h2 id="create-title">添加设备</h2><button id="close-create" class="quiet" type="button" aria-label="关闭添加设备">✕</button></div>
@@ -199,55 +227,57 @@ body:has(dialog[open]) { overflow: hidden; }
     <div class="actions dialog-actions"><button id="cancel-batch" type="button">取消</button><button class="primary" type="submit">应用归类</button></div>
   </form>
 </dialog>
-<dialog id="editor" class="editor-dialog" aria-labelledby="selected-title" aria-describedby="selected-id">
-  <div class="editor-heading"><div><h2 id="selected-title"></h2><p id="selected-id"></p></div><button id="close-editor" class="quiet" type="button" aria-label="关闭设备管理">关闭 ✕</button></div>
-  <div class="editor-content">
-    <p id="editor-message" class="status-banner" role="status" aria-live="polite"></p>
-<section id="credential-panel" class="panel panel-body" hidden>
-<h2>设备接入配置</h2><p>请将设备 ID 和令牌填入下位机的平台接入配置。令牌仅显示这一次，请及时复制保存；轮换后旧凭据和现有连接立即失效。</p>
-<div class="credential-fields">
-<div><label for="credential-name">设备名称</label><div class="credential-row"><input id="credential-name" readonly><button id="copy-name" type="button">复制名称</button></div></div>
-<div><label for="credential-id">设备 ID</label><div class="credential-row"><input id="credential-id" readonly autocomplete="off"><button id="copy-id" type="button">复制 ID</button></div></div>
-<div><label for="credential">设备令牌</label><div class="credential-row"><input id="credential" type="password" readonly autocomplete="off"><button id="copy-token" type="button">复制令牌</button></div></div>
-</div><div class="actions"><button id="reveal" type="button">显示 / 隐藏令牌</button><button id="copy-config" type="button">复制接入配置</button><button id="dismiss" type="button">已保存，清除显示</button></div>
-</section>
-  <div id="settings-fields" hidden>
-  <form id="edit-form" class="form-grid edit-device-form"><label>设备名称<input id="display-name" required maxlength="128"></label><label class="check-label"><input id="enabled" type="checkbox">启用设备</label>
-    <fieldset id="edit-region" class="region-fields"><legend>归属地区</legend>
-      <div class="region-pickers">
-        <select id="edit-province" aria-label="省级地区"></select>
-        <select id="edit-city" aria-label="市级地区"></select>
-        <select id="edit-district" aria-label="区县（选填）"></select>
-      </div>
-      <p id="edit-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
-    </fieldset>
-  </form>
-  <h3>账号权限</h3><p class="hint">上位机管理员自动拥有全部已启用设备的远程访问权限。运维人员按设备授权。远程访问包含模块配置与控制，以及设备已开放的 SSH / 纵密维护服务。SSH 登录仍需设备系统账号认证。已生效的原单项授权继续有效，勾选远程访问并保存可授予完整权限。</p>
-  <div id="grants"></div>
-  <div class="actions editor-actions"><button id="save-device" class="primary" type="submit" form="edit-form">保存修改</button><div class="actions"><button id="rotate" type="button">轮换接入令牌</button><button id="delete" class="danger" type="button">删除设备</button></div></div>
-  </div></div>
-</dialog></main></div>
+</main></div>
 <script type="module">
-const $=id=>document.getElementById(id);let devices=[],accounts=[],selected=null,busy=false,busyEditorInputs=null;
+const $=id=>document.getElementById(id);let devices=[],selected=null,busy=false,busyEditorInputs=null;
 const regionEndpoint='/api/v1/device-regions';
 const unassignedRegion='__unassigned__';
 const checkedDevices=new Set();
-const regionButtons=new Map();
-let regionCatalog=null,regionPath=[];
-function message(text,error=false){for(const id of ['message',...($('editor').open?['editor-message']:[])]){$(id).textContent=text;$(id).className=error?'status-banner error':'status-banner';}}
+const statusLabels={online:'在线',offline:'离线',disabled:'已禁用'};
+const statusViews=['all',...Object.keys(statusLabels)];
+const rowControls=new Map();
+let regionCatalog=null,regionPath=[],statusView='all',savedGrants='[]';
+let editorOrigin=null,focusAfterOperation=null,leaving=false;
+function message(text,error=false){for(const id of ['message',...($('editor').hidden?[]:['editor-message'])]){$(id).textContent=text;$(id).className=error?'status-banner error':'status-banner';}}
 function clearCredential(){for(const id of ['credential-name','credential-id','credential'])$(id).value='';$('credential').type='password';$('credential-panel').hidden=true;}
-function openEditor(device){$('selected-title').textContent=device.display_name;$('selected-id').textContent=device.device_id;if(!$('editor').open){$('editor-message').textContent='';$('editor').showModal();}}
-function showCredential(device){clearCredential();if(!$('editor').open){selected=null;$('settings-fields').hidden=true;openEditor(device);}$('credential-name').value=device.display_name;$('credential-id').value=device.device_id;$('credential').value=device.token;$('credential-panel').hidden=false;$('credential-panel').scrollIntoView({behavior:'auto',block:'nearest'});}
+function focusControl(control){if(busy)focusAfterOperation=control;else control?.focus();}
+function showEditorSection(section){
+  for(const name of ['info','access']){
+    $(`editor-${name}`).hidden=section!==name;
+    $(`editor-${name}-tab`).setAttribute('aria-pressed',String(section===name));
+  }
+}
+function showEditorDevice(device){
+  $('selected-title').textContent=device.display_name;
+  $('selected-id').textContent=device.device_id;
+  const badge=$('selected-status');badge.hidden=!selected;
+  if(selected)updateStatusBadge(badge,device);
+  if($('editor').hidden)$('editor-message').textContent='';
+  $('editor').hidden=false;
+}
+function closeEditor(){
+  $('editor').hidden=true;selected=null;clearCredential();$('settings-fields').hidden=true;
+  $('grants').replaceChildren();render();
+  const controls=rowControls.get(editorOrigin?.deviceId);
+  focusControl(controls?.[editorOrigin?.control]??editorOrigin?.button??$('device-search'));
+  editorOrigin=null;
+}
+function showCredential(device){
+  clearCredential();
+  $('credential-name').value=device.display_name;$('credential-id').value=device.device_id;$('credential').value=device.token;
+  $('credential-panel').hidden=false;
+  $('credential-panel').scrollIntoView({behavior:'auto',block:'nearest'});
+}
 async function copyText(value){
   if(!value)throw new Error('接入配置已清除，请重新创建或轮换令牌。');
   try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);return;}}catch{/* HTTP 页面或剪贴板授权受限时使用兼容复制。 */}
   const field=document.createElement('textarea'),previous=document.activeElement;
-  field.value=value;field.readOnly=true;field.style.position='fixed';field.style.left='-9999px';($('editor').open?$('editor'):document.body).append(field);
+  field.value=value;field.readOnly=true;field.style.position='fixed';field.style.left='-9999px';($('editor').hidden?document.body:$('editor')).append(field);
   try{field.focus();field.select();field.setSelectionRange(0,field.value.length);if(!document.execCommand('copy'))throw new Error('复制失败，请手动选择并复制。');}
   catch{throw new Error('复制失败，请手动选择并复制。');}
-  finally{field.value='';field.remove();previous?.focus();}
+  finally{field.value='';field.remove();if(previous!==document.body)focusControl(previous);}
 }
-async function api(path,method='GET',value){const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:method==='GET'?{}:{'Content-Type':'application/json','X-MskDSP-Action':'device'},...(value===undefined?{}:{body:JSON.stringify(value)})});if(response.status===401){clearCredential();location.assign('/login');throw new Error('管理员登录已失效');}if(!response.ok){let error;try{error=await response.json();}catch{}throw new Error(error?.error||'设备操作失败');}return response.status===204?null:response.json();}
+async function api(path,method='GET',value){const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:method==='GET'?{}:{'Content-Type':'application/json','X-MskDSP-Action':'device'},...(value===undefined?{}:{body:JSON.stringify(value)})});if(response.status===401){leaving=true;clearCredential();location.assign('/login');throw new Error('管理员登录已失效');}if(!response.ok){let error;try{error=await response.json();}catch{}throw new Error(error?.error||'设备操作失败');}return response.status===204?null:response.json();}
 async function loadRegionCatalog(){
   if(regionCatalog)return;
   try{regionCatalog=await api(regionEndpoint);}catch{regionCatalog=null;}
@@ -316,7 +346,10 @@ function lockEditorInputs(){
 }
 async function operation(fn){
   if(busy)return;
+  const previousFocus=document.activeElement;
   busy=true;busyEditorInputs=new Map();lockEditorInputs();document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  for(const id of ['device-search','region-filter'])$(id).disabled=true;
+  for(const controls of rowControls.values())controls.checkbox.disabled=true;
   for(const prefix of ['create','edit','batch'])$(`${prefix}-region`).disabled=true;
   try{await fn();}
   catch(e){
@@ -326,7 +359,12 @@ async function operation(fn){
   finally{
     for(const[input,disabled]of busyEditorInputs)input.disabled=disabled;
     for(const prefix of ['create','edit','batch'])$(`${prefix}-region`).disabled=false;
+    for(const id of ['device-search','region-filter'])$(id).disabled=false;
+    for(const controls of rowControls.values())controls.checkbox.disabled=!regionCatalog;
     busyEditorInputs=null;busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);
+    if(focusAfterOperation)focusAfterOperation.focus();
+    else if(document.activeElement===document.body&&previousFocus?.isConnected)previousFocus.focus();
+    focusAfterOperation=null;
   }
 }
 function regionParts(region){return region?[region.province,region.city,...(region.district?[region.district]:[])]:[];}
@@ -335,31 +373,14 @@ function matchesRegion(device){
   const parts=regionParts(device.region);
   return regionPath.every((name,index)=>name===parts[index]);
 }
-function registerRegionButton(button,path){
-  regionButtons.set(JSON.stringify(path),button);
-  button.addEventListener('click',()=>{
-    if(busy)return;
-    regionPath=path;updateRegionFilter();render();
-  });
-}
-function updateRegionFilter(){
-  const key=JSON.stringify(regionPath);
-  for(const [path,button] of regionButtons)button.setAttribute('aria-pressed',String(path===key));
-  $('current-region').textContent=regionPath===null?'未归类':regionPath.join(' / ')||'全部设备';
-}
-function appendRegionNodes(root, nodes, parentPath){
+function appendRegionChoices(choices,nodes,parentPath){
   for(const [name,children] of [...nodes].sort(([left],[right])=>left.localeCompare(right,'zh-CN'))){
-    const path=[...parentPath,name],li=document.createElement('li'),button=document.createElement('button');
-    button.type='button';button.className='quiet';button.textContent=name;button.disabled=busy;
-    button.setAttribute('aria-label',path.join(' / '));
-    registerRegionButton(button,path);li.append(button);
-    if(children.size){
-      const list=document.createElement('ul');appendRegionNodes(list,children,path);li.append(list);
-    }
-    root.append(li);
+    const path=[...parentPath,name];
+    choices.push([JSON.stringify(path),path.join(' / ')]);
+    appendRegionChoices(choices,children,path);
   }
 }
-function rebuildRegionTree(){
+function rebuildRegionFilter(){
   const nodes=new Map();
   for(const device of devices){
     let level=nodes;
@@ -368,11 +389,11 @@ function rebuildRegionTree(){
       level=level.get(name);
     }
   }
-  const root=$('region-tree');root.replaceChildren();
-  for(const key of regionButtons.keys())if(key!=='[]'&&key!=='null')regionButtons.delete(key);
-  appendRegionNodes(root,nodes,[]);
-  while(regionPath?.length&&!regionButtons.has(JSON.stringify(regionPath)))regionPath=regionPath.slice(0,-1);
-  updateRegionFilter();
+  const choices=[['[]','全部地区'],['null','未归类']];
+  appendRegionChoices(choices,nodes,[]);
+  const available=new Set(choices.map(([key])=>key));
+  while(regionPath?.length&&!available.has(JSON.stringify(regionPath)))regionPath=regionPath.slice(0,-1);
+  setRegionOptions($('region-filter'),choices,JSON.stringify(regionPath));
 }
 function updateBatchButton(){
   $('open-batch').hidden=checkedDevices.size===0;
@@ -381,7 +402,7 @@ function updateBatchButton(){
 function deviceSelection(device){
   const cell=document.createElement('td'),input=document.createElement('input');
   cell.className='device-select';input.type='checkbox';input.className='select-device';
-  input.checked=checkedDevices.has(device.device_id);input.disabled=!regionCatalog;
+  input.checked=checkedDevices.has(device.device_id);input.disabled=busy||!regionCatalog;
   input.setAttribute('aria-label',`选择 ${device.display_name}（${device.device_id}）`);
   input.addEventListener('change',()=>{
     if(busy){input.checked=checkedDevices.has(device.device_id);return;}
@@ -389,48 +410,79 @@ function deviceSelection(device){
     else checkedDevices.delete(device.device_id);
     updateBatchButton();
   });
-  cell.append(input);return cell;
+  cell.append(input);return [cell,input];
 }
 function deviceStatus(device){return !device.enabled?'disabled':device.online?'online':'offline';}
+function updateStatusBadge(badge,device){
+  const status=deviceStatus(device);
+  badge.className=`device-status ${status}`;badge.textContent=statusLabels[status];
+}
+function openDevice(device,control){
+  if(busy)return;
+  if(control==='name'&&selected?.device_id===device.device_id){
+    editorOrigin={deviceId:device.device_id,control};focusControl($('selected-title'));return;
+  }
+  if(!confirmDiscardDraft())return;
+  operation(async()=>{
+    await select(device);
+    editorOrigin={deviceId:device.device_id,control};
+    showEditorSection('info');focusControl($('selected-title'));
+  });
+}
 function render(){
-  const root=$('devices'),query=$('device-search').value.trim().toLocaleLowerCase(),status=$('device-status').value;
+  const root=$('devices'),query=$('device-search').value.trim().toLocaleLowerCase();
   const regionDevices=devices.filter(matchesRegion);
-  const visible=regionDevices.filter(device=>(!query||`${device.display_name} ${device.device_id}`.toLocaleLowerCase().includes(query))&&(status==='all'||deviceStatus(device)===status));
+  const visible=regionDevices.filter(device=>(!query||`${device.display_name} ${device.device_id}`.toLocaleLowerCase().includes(query))&&(statusView==='all'||deviceStatus(device)===statusView));
   const visibleIds=new Set(visible.map(device=>device.device_id));
   for(const id of checkedDevices)if(!visibleIds.has(id))checkedDevices.delete(id);
   updateBatchButton();
-  const online=regionDevices.filter(device=>deviceStatus(device)==='online').length;
-  $('device-total').textContent=`${regionDevices.length} 台 · ${online} 台在线`;
+  const counts={all:devices.length,online:0,offline:0,disabled:0};
+  for(const device of devices)counts[deviceStatus(device)]++;
+  for(const view of statusViews){
+    $(`view-${view}`).setAttribute('aria-pressed',String(statusView===view));
+    $(`view-count-${view}`).textContent=String(counts[view]);
+  }
   $('device-count').textContent=`显示 ${visible.length} / ${regionDevices.length} 台设备`;
   $('device-empty').hidden=visible.length>0;
   $('empty-title').textContent=devices.length?'没有匹配的设备':'暂无现场设备';
   $('empty-hint').textContent=devices.length?'试试切换地区或调整名称、设备 ID、状态筛选。':'点击右上角「添加设备」，接入第一台下位机。';
-  root.replaceChildren();
+  rowControls.clear();root.replaceChildren();
   for(const device of visible){
     const row=document.createElement('tr');row.className=selected?.device_id===device.device_id?'is-selected':'';
-    const name=document.createElement('td');name.className='device-name';name.textContent=device.display_name;
-    const idCell=document.createElement('td'),idGroup=document.createElement('div'),code=document.createElement('code'),copy=document.createElement('button');
+    const identity=document.createElement('td'),name=document.createElement('button');
+    identity.className='device-identity';name.className='quiet device-name';name.type='button';name.textContent=device.display_name;name.disabled=busy;
+    name.setAttribute('aria-controls','editor');name.setAttribute('aria-expanded',String(!!row.className));
+    name.addEventListener('click',()=>openDevice(device,'name'));
+    const idGroup=document.createElement('div'),code=document.createElement('code'),copy=document.createElement('button');
     idGroup.className='device-id';code.textContent=device.device_id.length>28?`${device.device_id.slice(0,18)}…${device.device_id.slice(-6)}`:device.device_id;code.title=device.device_id;
     copy.type='button';copy.className='quiet copy-device-id';copy.textContent='复制';copy.disabled=busy;copy.setAttribute('aria-label',`复制 ${device.display_name} 的设备 ID`);
     copy.addEventListener('click',()=>operation(async()=>{await copyText(device.device_id);message('设备 ID 已复制。');}));
-    idGroup.append(code,copy);idCell.append(idGroup);
+    idGroup.append(code,copy);identity.append(name,idGroup);
     const region=document.createElement('td');region.className='device-region';region.textContent=regionParts(device.region).join(' / ')||'未归类';
-    const statusCell=document.createElement('td'),badge=document.createElement('span'),state=deviceStatus(device);
-    badge.className=`device-status ${state}`;badge.textContent={online:'在线',offline:'离线',disabled:'已禁用'}[state];statusCell.append(badge);
+    const statusCell=document.createElement('td'),badge=document.createElement('span');
+    updateStatusBadge(badge,device);statusCell.append(badge);
     const action=document.createElement('td'),manage=document.createElement('button');manage.type='button';manage.className='quiet manage-device';manage.disabled=busy;manage.textContent=selected?.device_id===device.device_id?'正在管理':'管理';manage.setAttribute('aria-label',`管理 ${device.display_name}`);
-    manage.addEventListener('click',()=>operation(()=>select(device)));
-    action.append(manage);row.append(deviceSelection(device),name,idCell,region,statusCell,action);root.append(row);
+    manage.setAttribute('aria-controls','editor');manage.setAttribute('aria-expanded',String(!!row.className));
+    manage.addEventListener('click',()=>openDevice(device,'manage'));
+    const [selection,checkbox]=deviceSelection(device);
+    rowControls.set(device.device_id,{name,manage,checkbox});
+    action.append(manage);row.append(selection,identity,region,statusCell,action);root.append(row);
   }
 }
-function updateDevices(records){devices=records;rebuildRegionTree();render();}
+function updateDevices(records){
+  devices=records;
+  const current=devices.find(device=>device.device_id===selected?.device_id);
+  if(current)updateStatusBadge($('selected-status'),current);
+  rebuildRegionFilter();render();
+}
 async function reload(){updateDevices(await api('/api/v1/devices'));}
 async function select(device,keepCredential=false){
-  if(!keepCredential)clearCredential();
   const latestAccounts=await api('/api/v1/accounts');
   const current=await api(`/api/v1/devices/${encodeURIComponent(device.device_id)}/grants`);
-  accounts=latestAccounts;selected=device;$('selected-title').textContent=device.display_name;$('selected-id').textContent=device.device_id;render();
-  $('display-name').value=device.display_name;$('enabled').checked=device.enabled;editRegion.set(device.region??null);$('settings-fields').hidden=false;openEditor(device);
-  renderGrants(accounts,current);
+  if(!keepCredential){clearCredential();$('editor-message').textContent='';}
+  selected=device;showEditorDevice(device);render();
+  $('display-name').value=device.display_name;$('enabled').checked=device.enabled;editRegion.set(device.region??null);$('settings-fields').hidden=false;
+  renderGrants(latestAccounts,current);savedGrants=JSON.stringify(readGrants());
 }
 function renderGrants(accountRecords,grants){
   const root=$('grants');root.replaceChildren();
@@ -468,8 +520,23 @@ function renderGrants(accountRecords,grants){
   }
   lockEditorInputs();
 }
-registerRegionButton($('region-all'),[]);
-registerRegionButton($('region-unassigned'),null);
+function readGrants(){
+  return [...$('grants').children].filter(row=>row.dataset.role==='operator').map(row=>{
+    const allowRemote=row.querySelector('[name=allow_remote]').checked,legacyGrant=row.dataset.legacyGrant;
+    return {account_id:row.dataset.account,allow_grpc:allowRemote||legacyGrant==='grpc',allow_ssh:allowRemote||legacyGrant==='ssh'};
+  }).filter(grant=>grant.allow_grpc||grant.allow_ssh);
+}
+function changedRegion(){
+  return JSON.stringify(regionParts(editRegion.value()))!==JSON.stringify(regionParts(selected.region));
+}
+function hasDraft(){
+  return !!selected&&($('display-name').value!==selected.display_name||$('enabled').checked!==selected.enabled||changedRegion()||JSON.stringify(readGrants())!==savedGrants);
+}
+function confirmDiscardDraft(){return !hasDraft()||confirm('设备设置有未保存的修改，放弃这些修改？');}
+function requestCloseEditor(){if(!busy&&confirmDiscardDraft())closeEditor();}
+for(const view of statusViews)$(`view-${view}`).addEventListener('click',()=>{if(!busy){statusView=view;render();}});
+$('region-filter').addEventListener('change',()=>{if(!busy){regionPath=JSON.parse($('region-filter').value);render();}});
+for(const section of ['info','access'])$(`editor-${section}-tab`).addEventListener('click',()=>{if(!busy)showEditorSection(section);});
 $('open-create').addEventListener('click',()=>{if(busy)return;$('create-form').reset();createRegion.set(null);$('create-error').textContent='';$('create-dialog').showModal();});
 for(const id of ['cancel-create','close-create'])$(id).addEventListener('click',()=>{if(!busy)$('create-dialog').close();});
 $('create-dialog').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
@@ -489,70 +556,97 @@ $('batch-form').addEventListener('submit',e=>{e.preventDefault();operation(async
   const region=batchRegion.read();
   if(region===undefined)throw new Error('请选择归属地区，或选择「未归类」。');
   await api(regionEndpoint,'PUT',{device_ids:[...deviceIds],region});
+  if(selected&&deviceIds.has(selected.device_id)){
+    const keepRegionDraft=changedRegion();
+    selected={...selected,region};
+    if(!keepRegionDraft)editRegion.set(region);
+  }
   checkedDevices.clear();$('batch-dialog').close();
   updateDevices(devices.map(device=>deviceIds.has(device.device_id)?{...device,region}:device));
   message(`已更新 ${deviceIds.size} 台设备的归属地区。`);
 });});
-$('device-search').addEventListener('input',render);
-$('device-status').addEventListener('change',render);
-$('close-editor').addEventListener('click',()=>{if(!busy)$('editor').close();});
-$('editor').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-$('editor').addEventListener('close',()=>{selected=null;clearCredential();$('settings-fields').hidden=true;$('grants').replaceChildren();render();});
-$('create-form').addEventListener('submit',e=>{e.preventDefault();operation(async()=>{
+$('device-search').addEventListener('input',()=>{if(!busy)render();});
+$('close-editor').addEventListener('click',requestCloseEditor);
+window.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.defaultPrevented||$('editor').hidden||$('create-dialog').open||$('batch-dialog').open)return;
+  if(event.target===$('device-search')||event.target===$('region-filter'))return;
+  event.preventDefault();requestCloseEditor();
+});
+window.addEventListener('beforeunload',event=>{
+  if(!leaving&&hasDraft()){event.preventDefault();event.returnValue='';}
+});
+$('create-form').addEventListener('submit',e=>{e.preventDefault();if(busy||!confirmDiscardDraft())return;operation(async()=>{
   const form=new FormData(e.target),name=String(form.get('display_name')||'').trim();
   $('create-error').textContent='';
   if(!name)throw new Error('请填写设备名称。');
   const region=createRegion.read();
-  clearCredential();
   const created=await api('/api/v1/devices','POST',{display_name:name,...(region?{region}:{})});
-  e.target.reset();$('create-dialog').close();showCredential(created);
-  checkedDevices.clear();regionPath=[];$('device-search').value='';$('device-status').value='all';
+  e.target.reset();$('create-dialog').close();
+  selected=null;$('settings-fields').hidden=true;$('grants').replaceChildren();$('editor-message').textContent='';
+  editorOrigin={button:$('open-create')};showEditorSection('info');showEditorDevice(created);showCredential(created);focusControl($('selected-title'));
+  checkedDevices.clear();regionPath=[];$('device-search').value='';statusView='all';
   const newDevice={device_id:created.device_id,display_name:created.display_name,enabled:created.enabled,region:created.region};
   // 先显示一次性凭据，后续刷新失败时也能继续复制保存。
   updateDevices([...devices,newDevice]);
   await reload();await select(devices.find(device=>device.device_id===created.device_id)??newDevice,true);
   message('设备已创建，请复制设备 ID 和令牌。');
 });});
-$('edit-form').addEventListener('submit',e=>{e.preventDefault();operation(async()=>{
-  if(!selected)return;
-  const draft={display_name:$('display-name').value,enabled:$('enabled').checked};
-  const previousRegion=selected.region??null,nextRegion=editRegion.value();
-  if(JSON.stringify(regionParts(nextRegion))!==JSON.stringify(regionParts(previousRegion))){
-    draft.region=editRegion.read();
-    if(draft.region===undefined)throw new Error('请选择归属地区，或选择「未归类」。');
-  }
-  const latestAccounts=await api('/api/v1/accounts'),rows=[...$('grants').children];
-  if(latestAccounts.length!==rows.length||rows.some(row=>!latestAccounts.some(account=>account.id===row.dataset.account&&account.role===row.dataset.role))){
-    await select(selected,true);$('display-name').value=draft.display_name;$('enabled').checked=draft.enabled;
-    if('region' in draft)editRegion.set(draft.region);
-    message('账号角色已变化，已刷新权限，请确认后重新保存。');return;
-  }
-  if(!draft.enabled&&!confirm('禁用会断开设备及全部远程会话，继续？'))return;
-  const grants=rows.filter(row=>row.dataset.role==='operator').map(row=>{
-    const allowRemote=row.querySelector('[name=allow_remote]').checked,legacyGrant=row.dataset.legacyGrant;
-    return {account_id:row.dataset.account,allow_grpc:allowRemote||legacyGrant==='grpc',allow_ssh:allowRemote||legacyGrant==='ssh'};
-  }).filter(g=>g.allow_grpc||g.allow_ssh);
-  const updated=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}`,'PUT',{...draft,grants});
-  selected=updated;$('selected-title').textContent=updated.display_name;$('display-name').value=updated.display_name;
-  renderGrants(latestAccounts,grants);
-  if('region' in draft){
-    editRegion.set(updated.region??null);
+$('edit-form').addEventListener('submit',e=>{e.preventDefault();
+  if(busy||!selected)return;
+  const name=$('display-name');
+  if(!name.validity.valid){showEditorSection('info');name.reportValidity();return;}
+  operation(async()=>{
+    const draft={display_name:name.value,enabled:$('enabled').checked};
+    if(changedRegion()){
+      try{
+        draft.region=editRegion.read();
+        if(draft.region===undefined)throw new Error('请选择归属地区，或选择「未归类」。');
+      }catch(error){showEditorSection('info');throw error;}
+    }
+    const latestAccounts=await api('/api/v1/accounts'),rows=[...$('grants').children];
+    if(latestAccounts.length!==rows.length||rows.some(row=>!latestAccounts.some(account=>account.id===row.dataset.account&&account.role===row.dataset.role))){
+      await select(selected,true);name.value=draft.display_name;$('enabled').checked=draft.enabled;
+      if('region' in draft)editRegion.set(draft.region);
+      message('账号角色已变化，已刷新权限，请确认后重新保存。');return;
+    }
+    if(!draft.enabled&&!confirm('禁用会断开设备及全部远程会话，继续？'))return;
+    const grants=readGrants();
+    const updated=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}`,'PUT',{...draft,grants});
+    selected=updated;showEditorDevice(updated);name.value=updated.display_name;$('enabled').checked=updated.enabled;
+    renderGrants(latestAccounts,grants);savedGrants=JSON.stringify(readGrants());editRegion.set(updated.region??null);
     updateDevices(devices.map(device=>device.device_id===updated.device_id?updated:device));
-  }
-  await reload();message('设备设置和权限已保存，撤销的访问将在一秒内终止。');
-});});
+    await reload();message('设备设置和权限已保存，撤销的访问将在一秒内终止。');
+  });
+});
 $('rotate').addEventListener('click',()=>operation(async()=>{if(!selected||!confirm('轮换令牌会断开设备及全部远程会话，旧令牌立即失效，继续？'))return;clearCredential();const result=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}/token`,'POST');showCredential(result);await reload();message('令牌已轮换，请复制并更新现场设备的接入配置。');}));
 $('delete').addEventListener('click',()=>operation(async()=>{
-  if(!selected||!confirm('删除设备会撤销所有权限并断开远程会话，继续？'))return;
+  if(!selected||!confirm(`${hasDraft()?'设备设置有未保存的修改。':''}删除设备会撤销所有权限并断开远程会话，继续？`))return;
   const id=selected.device_id;
   await api(`/api/v1/devices/${encodeURIComponent(id)}`,'DELETE');
-  selected=null;$('editor').close();clearCredential();
-  updateDevices(devices.filter(device=>device.device_id!==id));
+  updateDevices(devices.filter(device=>device.device_id!==id));closeEditor();
   await reload();message('设备已删除。');
 }));
-$('refresh').addEventListener('click',()=>operation(async()=>{await loadRegionCatalog();await reload();if(selected){const device=devices.find(device=>device.device_id===selected.device_id);if(device)await select(device,true);else{selected=null;$('editor').close();clearCredential();}}message('设备列表已刷新。');}));$('reveal').addEventListener('click',()=>{$('credential').type=$('credential').type==='password'?'text':'password';});$('dismiss').addEventListener('click',()=>{clearCredential();if($('settings-fields').hidden)$('editor').close();});window.addEventListener('pagehide',clearCredential);
+$('refresh').addEventListener('click',()=>{
+  if(busy||!confirmDiscardDraft())return;
+  operation(async()=>{
+    await loadRegionCatalog();await reload();
+    if(!$('editor').hidden){
+      const device=devices.find(device=>device.device_id===$('selected-id').textContent);
+      if(device)await select(device,true);
+      else if(selected)closeEditor();
+    }
+    message('设备列表已刷新。');
+  });
+});
+$('reveal').addEventListener('click',()=>{$('credential').type=$('credential').type==='password'?'text':'password';});
+$('dismiss').addEventListener('click',()=>{
+  if(busy)return;
+  if($('settings-fields').hidden)closeEditor();
+  else{clearCredential();focusControl($('selected-title'));}
+});
+window.addEventListener('pagehide',()=>{clearCredential();if(!selected&&!$('editor').hidden)closeEditor();});
 for(const[button,field,label]of[['copy-name','credential-name','设备名称'],['copy-id','credential-id','设备 ID'],['copy-token','credential','设备令牌']])$(button).addEventListener('click',()=>operation(async()=>{await copyText($(field).value);message(`${label}已复制。`);}));
 $('copy-config').addEventListener('click',()=>operation(async()=>{if(!$('credential').value)throw new Error('接入配置已清除，请重新创建或轮换令牌。');await copyText(`设备名称：${$('credential-name').value}\n设备 ID：${$('credential-id').value}\n设备令牌：${$('credential').value}`);message('设备接入配置已复制，请妥善交给配置人员。');}));
-$('logout').addEventListener('click',()=>operation(async()=>{clearCredential();const result=await fetch('/api/v1/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-MskDSP-Action':'auth'}});if(!result.ok)throw new Error('退出暂时失败');location.assign('/login');}));
-operation(async()=>{const me=await api('/api/v1/auth/me');if(me.role!=='admin'){location.assign('/login');return;}$('username').textContent=me.username;accounts=await api('/api/v1/accounts');await loadRegionCatalog();await reload();message('');});
+$('logout').addEventListener('click',()=>{if(busy||!confirmDiscardDraft())return;operation(async()=>{clearCredential();const result=await fetch('/api/v1/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-MskDSP-Action':'auth'}});if(!result.ok)throw new Error('退出暂时失败');leaving=true;location.assign('/login');});});
+operation(async()=>{const me=await api('/api/v1/auth/me');if(me.role!=='admin'){location.assign('/login');return;}$('username').textContent=me.username;await loadRegionCatalog();await reload();message('');});
 </script></body></html>

@@ -45,16 +45,19 @@ class ModbusPageTests(unittest.TestCase):
         self.assertIn('href="/software">软件管理', header)
         self.assertIn('href="/update">平台维护', header)
         self.assertNotIn('id="trash-view"', header)
-        catalog = page.split('id="library-panel"', 1)[1].split('id="editor-panel"', 1)[0]
-        self.assertIn('id="trash-view"', catalog)
-        heading = page.split('class="panel-heading editor-heading"', 1)[1].split('id="metadata-details"', 1)[0]
+        protocols = page.split('class="template-protocol-bar"', 1)[1].split('id="template-toolbar"', 1)[0]
+        self.assertIn('id="trash-view"', protocols)
+        self.assertRegex(page, r'id="toggle-catalog"[^>]+aria-expanded="false"[^>]+aria-controls="library-panel"')
+        self.assertRegex(page, r'id="library-panel"[^>]+class="template-dropdown catalog-panel"[^>]+hidden')
+        heading = page.split('id="template-actions-bar"', 1)[1].split('id="metadata-details"', 1)[0]
         for field in ('save', 'draft-status', 'template-actions', 'copy-template', 'download', 'export-draft'):
             self.assertIn(f'id="{field}"', heading)
         for field in ('property-panel', 'point-basic', 'point-acquisition', 'point-advanced', 'open-properties', 'close-properties', 'property-backdrop', 'show-function-code', 'show-group'):
             self.assertIn(f'id="{field}"', page)
         self.assertIn('@media (max-width: 960px)', page)
         self.assertIn("matchMedia?.('(max-width: 960px)')", page)
-        self.assertIn('.properties-open .property-panel', page)
+        self.assertRegex(page, r'id="property-panel"[^>]+hidden')
+        self.assertIn("classList.toggle('has-inspector',open)", page)
 
     def test_trash_layout_contract(self):
         page = PAGE.read_text(encoding="utf-8")
@@ -327,7 +330,7 @@ class Element {
 }
 const nodes=Object.fromEntries(IDS.map(id=>[id,new Element()]));
 const document={body:new Element('body'),getElementById:id=>nodes[id],createElement:tag=>new Element(tag),querySelectorAll:()=>[]};
-let status=200, finishSave, finishTrash, slowTrash=false, slow=false,trash=[],storedTemplate,exportedBlob,narrow=false; const calls=[], windowEvents={};
+let status=200, finishSave, finishTrash, finishTemplate, slowTrash=false, slow=false, holdTemplate=false,trash=[],storedTemplate,exportedBlob,narrow=false; const calls=[], windowEvents={};
 const response=(body,code=200)=>({ok:code>=200&&code<300,status:code,json:async()=>body});
 const window={matchMedia:()=>({matches:narrow}),confirm:()=>true,location:{assign:()=>{},hash:'#trash'},history:{pushState:(_s,_t,hash)=>window.location.hash=hash},addEventListener:(name,listener)=>windowEvents[name]=listener,fetch:async(url,options)=>{
   calls.push({url,options});
@@ -336,6 +339,10 @@ const window={matchMedia:()=>({matches:narrow}),confirm:()=>true,location:{assig
   if(url.endsWith('/restore')) {
     if(status!==200)return response({error:'点表库已满'},status);
     trash=[];return response({id:'trash-id',revision:6,created_at:1,updated_at:3,template:storedTemplate});
+  }
+  if(url==='/api/v1/modbus-templates/trash-id' && options.method==='GET') {
+    if (holdTemplate) return await new Promise(resolve=>finishTemplate=resolve);
+    return response({error:'目录记录读取失败'},404);
   }
   if(options.method==='GET') return response([]);
   if(options.method==='DELETE'){
@@ -364,6 +371,8 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(nodes['page-summary'].textContent,/90 天/);
   await nodes['library-view'].dispatch('click');
   assert.equal(window.location.hash,'#library');
+  assert.equal(nodes['library-panel'].hidden,true,'library picker is collapsed on return');
+  assert.equal(nodes['property-panel'].hidden,true,'point inspector starts closed');
   assert.equal(nodes['catalog-heading-info'].hidden,false);
   assert.equal(nodes['catalog-search'].hidden,false);
   assert.equal(nodes['workspace-footer'].hidden,false);
@@ -503,6 +512,8 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   // 桌面属性已展开、焦点在表格时缩窄，必须迁焦到新出现的 modal 中。
   const resizeRow=nodes['point-list'].children[0];resizeRow.focus();await resizeRow.dispatch('click');
   assert.equal(nodes['property-panel'].attributes['aria-modal'],undefined);
+  assert.equal(nodes['property-panel'].hidden,false);
+  assert.equal(nodes['point-area'].classList.contains('has-inspector'),true);
   assert.equal(document.activeElement,resizeRow);
   narrow=true;await windowEvents.resize();
   assert.equal(nodes['property-panel'].attributes['aria-modal'],'true');
@@ -510,12 +521,16 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await nodes['property-panel'].dispatch('keydown',{key:'Tab',shiftKey:true});assert.equal(document.activeElement,nodes['point-tag']);
   await nodes['property-panel'].dispatch('keydown',{key:'Tab'});assert.equal(document.activeElement,nodes['close-properties']);
   await nodes['close-properties'].dispatch('click');assert.equal(document.activeElement,resizeRow,'resize drawer close restores the previously focused row');
+  assert.equal(nodes['property-panel'].hidden,true);
+  assert.equal(nodes['point-area'].classList.contains('has-inspector'),false);
   // 原触发节点已重绘卸载时安全回到稳定的属性按钮。
   resizeRow.focus();await resizeRow.dispatch('click');resizeRow.isConnected=false;
   await nodes['close-properties'].dispatch('click');assert.equal(document.activeElement,nodes['open-properties']);
   narrow=false;
-  await nodes['toggle-catalog'].dispatch('click');assert.equal(nodes['workbench'].classList.contains('catalog-collapsed'),true);
-  await nodes['toggle-catalog'].dispatch('click');assert.equal(nodes['workbench'].classList.contains('catalog-collapsed'),false);
+  await nodes['toggle-catalog'].dispatch('click');assert.equal(nodes['library-panel'].hidden,false);
+  assert.equal(nodes['toggle-catalog'].attributes['aria-expanded'],'true');assert.equal(document.activeElement,nodes['search']);
+  await nodes['catalog-picker'].dispatch('keydown',{key:'Escape'});assert.equal(nodes['library-panel'].hidden,true);
+  assert.equal(document.activeElement,nodes['toggle-catalog']);
   await nodes['point-next'].dispatch('click');assert.match(nodes['point-page-status'].textContent,/第 2/);
   assert.equal(nodes['point-list'].children[0].children[0].children[0].textContent,'标签50');
   await nodes['point-list'].children[3].dispatch('keydown',{key:'Enter'});
@@ -683,6 +698,23 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(nodes['trash-total'].textContent,'0');
   await nodes['delete-template'].dispatch('click');await tick();assert.equal(nodes['trash-total'].textContent,'—');
   await nodes['trash-view'].dispatch('click');assert.equal(nodes['trash-total'].textContent,'1');
+  // 加载失败仍可从键盘操作目录；旧请求完成时不能关闭重新展开的选择器。
+  await nodes['library-view'].dispatch('click');
+  await nodes['toggle-catalog'].dispatch('click');
+  await nodes['template-list'].children[0].children[0].dispatch('click');
+  assert.match(nodes['message'].textContent,/读取失败/);
+  assert.equal(nodes['library-panel'].hidden,false);assert.equal(document.activeElement,nodes['search']);
+  holdTemplate=true;
+  const loadingTemplate=nodes['template-list'].children[0].children[0].dispatch('click');await tick();
+  await nodes['catalog-picker'].dispatch('keydown',{key:'Escape'});
+  await nodes['toggle-catalog'].dispatch('click');
+  finishTemplate(response({id:'trash-id',revision:6,created_at:1,updated_at:3,template:storedTemplate}));await loadingTemplate;
+  assert.equal(client.snapshot().record.id,'trash-id');assert.equal(nodes['library-panel'].hidden,false);
+  await nodes['catalog-picker'].dispatch('keydown',{key:'Escape'});
+  await nodes['point-list'].children[0].dispatch('click');
+  await nodes['remove-point'].dispatch('click');
+  assert.equal(client.snapshot().draft.points.length,0);
+  assert.equal(nodes['property-panel'].hidden,true);assert.equal(document.activeElement,nodes['add-point']);
 })().catch(error=>{console.error(error);process.exitCode=1});
 '''
         command = "const SCRIPT=" + json.dumps(script) + ";\nconst IDS=" + json.dumps(identifiers) + ";\n" + scenario

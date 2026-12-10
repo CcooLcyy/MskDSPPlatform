@@ -29,7 +29,7 @@ class Element {
     this.id = id; this.tagName = tagName; this.value = ''; this.type = '';
     this.textContent = ''; this.hidden = !!id; this.disabled = false;
     this.className = ''; this.open = false; this.scrolls = [];
-    this.children = []; this.listeners = {}; this.style = {}; this.dataset = {}; this.attributes = {};
+    this.children = []; this.listeners = {}; this.style = {}; this.dataset = {}; this.attributes = {}; this.validity = {valid: true};
   }
   set innerHTML(value) { throw Error('禁止将动态字段写入 HTML'); }
   addEventListener(type, handler) { this.listeners[type] = handler; }
@@ -51,6 +51,7 @@ class Element {
   }
   scrollIntoView(options) { this.scrolls.push(options); }
   focus() { active = this; }
+  reportValidity() { this.focus(); return this.validity.valid; }
   select() { chosen = this; }
   setSelectionRange() { chosen = this; }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -66,13 +67,13 @@ const element = id => {
   return elements.get(id);
 };
 for (const match of PAGE.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bid="([^"]+)"/g)) element(match[2]).tagName = match[1];
-element('device-status').value = 'all';
 const descendants = root => (root.children || []).flatMap(child => [child, ...descendants(child)]);
 const rowButton = (index, name) => descendants(element('devices').children[index]).find(child => child.className?.split(' ').includes(name));
 const rowName = index => rowButton(index, 'device-name').textContent;
 const grantRow = accountId => element('grants').children.find(row => row.dataset.account === accountId);
 const remoteAccess = accountId => grantRow(accountId).querySelector('[name=allow_remote]');
-const regionButton = path => descendants(element('region-tree')).find(node => node.attributes['aria-label'] === path);
+const regionOption = label => element('region-filter').children.find(option => option.textContent === label);
+const chooseRegion = label => change('region-filter', regionOption(label).value);
 const document = {
   getElementById: id => { assert.ok(elements.has(id), `页面缺少 ${id}`); return element(id); },
   createElement: tag => new Element('', tag),
@@ -82,7 +83,7 @@ const document = {
   get activeElement() { return active; },
   execCommand: command => {
     assert.equal(command, 'copy'); fallbackCalls++;
-    if (element('editor').open) assert.equal(chosen.parentNode, element('editor'), '兼容复制节点必须位于活动模态窗口内');
+    if (!element('editor').hidden) assert.equal(chosen.parentNode, element('editor'), '兼容复制节点位于已打开的设备详情内');
     if (fallbackWorks) copied.push(chosen.value);
     return fallbackWorks;
   },
@@ -134,7 +135,8 @@ const fetch = async (url, options) => {
   throw Error(`未预期请求 ${url}`);
 };
 let confirmResult = true;
-const context = vm.createContext({document, navigator, fetch, confirm: () => confirmResult,
+const confirmations = [];
+const context = vm.createContext({document, navigator, fetch, confirm: text => {confirmations.push(text); return confirmResult;},
   location: {assign() {}}, FormData: class {constructor(form) {this.form = form;} get(key) {return this.form.fields?.[key] ?? (key === 'display_name' ? element('create-name').value : null);}},
   window: {addEventListener: (type, handler) => {windowEvents[type] = handler;}},
 });
@@ -154,6 +156,11 @@ function escapeDialog(id = 'create-dialog') {
   const event = {defaultPrevented: false, preventDefault() {this.defaultPrevented = true;}};
   element(id).listeners.cancel(event);
   if (!event.defaultPrevented) element(id).close();
+  return event;
+}
+function escapeEditor(target = document.activeElement) {
+  const event = {key: 'Escape', target, defaultPrevented: false, preventDefault() {this.defaultPrevented = true;}};
+  windowEvents.keydown(event);
   return event;
 }
 async function save() {const form=element('edit-form'); form.listeners.submit({target:form,preventDefault(){}}); await settle();}
@@ -221,7 +228,7 @@ fallbackWorks = false; await click('copy-token');
 assert.match(element('message').textContent, /复制失败/);
 assert.equal(document.body.children.length, 0);
 assert.equal(element('credential').value, created.token);
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 assert.match(element('editor-message').textContent, /复制失败/);
 assert.equal(descendants(element('editor')).filter(child => child.tagName === 'textarea').length, 0);
 ''')
@@ -246,7 +253,7 @@ assert.match(element('message').textContent, /刷新失败/);
 assert.equal(element('credential-panel').hidden, false);
 assert.equal(element('credential-id').value, created.device_id);
 assert.equal(element('credential').value, created.token);
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 assert.equal(element('settings-fields').hidden, true);
 assert.match(element('editor-message').textContent, /刷新失败/);
 ''')
@@ -263,7 +270,7 @@ records = [
 ];
 await click('refresh'); const requestCount = calls.length;
 assert.equal(element('devices').children.length, 3);
-assert.equal(element('device-total').textContent, '3 台 · 1 台在线');
+assert.deepEqual(['all', 'online', 'offline', 'disabled'].map(state => element(`view-count-${state}`).textContent), ['3', '1', '1', '1']);
 element('device-search').value = '研发'; element('device-search').listeners.input();
 assert.equal(rowName(0), '研发网关');
 assert.equal(element('device-count').textContent, '显示 1 / 3 台设备');
@@ -271,7 +278,8 @@ element('device-search').value = ' DEVICE-BETA '; element('device-search').liste
 assert.equal(rowName(0), '现场网关');
 element('device-search').value = '';
 for (const [state, name] of [['online', '研发网关'], ['offline', '现场网关'], ['disabled', '禁用网关']]) {
-  element('device-status').value = state; element('device-status').listeners.change();
+  await click(`view-${state}`);
+  assert.equal(element(`view-${state}`).attributes['aria-pressed'], 'true');
   assert.equal(element('devices').children.length, 1);
   assert.equal(rowName(0), name);
 }
@@ -310,8 +318,8 @@ assert.equal(element('create-district').value, '');
 failReload = true; submit(); await settle();
 const request = calls.find(call => call.url === '/api/v1/devices' && call.options.method === 'POST');
 assert.deepEqual(JSON.parse(request.options.body).region, {province: '广东省', city: '深圳市', district: null});
-assert.ok(regionButton('广东省 / 深圳市'));
-assert.equal(regionButton('广东省 / 深圳市 / 福田区'), undefined);
+assert.ok(regionOption('广东省 / 深圳市'));
+assert.equal(regionOption('广东省 / 深圳市 / 福田区'), undefined);
 assert.equal(element('credential').value, created.token);
 assert.equal(element('settings-fields').hidden, true);
 assert.match(element('editor-message').textContent, /刷新失败/);
@@ -325,16 +333,16 @@ records = [
   {device_id: 'unassigned', display_name: '未归类网关', enabled: true, online: true},
 ];
 await click('refresh');
-const province = regionButton('广东省');
-assert.equal(regionButton('浙江省'), undefined);
-province.listeners.click();
+assert.equal(regionOption('浙江省'), undefined);
+chooseRegion('广东省');
+assert.equal(element('view-count-all').textContent, '3');
 assert.deepEqual([rowName(0), rowName(1)], ['南山网关', '福田网关']);
 checkRow(0); checkRow(1);
-change('device-status', 'online');
+await click('view-online');
 element('device-search').value = '福田'; element('device-search').listeners.input();
 assert.equal(element('open-batch').textContent, '批量归类（1）');
-assert.equal(regionButton('广东省 / 深圳市 / 南山区').textContent, '南山区');
-regionButton('广东省 / 深圳市 / 福田区').listeners.click();
+assert.ok(regionOption('广东省 / 深圳市 / 南山区'));
+chooseRegion('广东省 / 深圳市 / 福田区');
 assert.equal(rowName(0), '福田网关');
 await click('open-batch');
 const unassigned = element('batch-province').children.find(option => option.textContent === '未归类');
@@ -345,16 +353,16 @@ failBatch = true; submit(); await settle();
 assert.equal(element('batch-dialog').open, true);
 assert.equal(element('batch-error').textContent, '批量保存失败');
 assert.equal(element('batch-province').value, unassigned.value);
-assert.ok(regionButton('广东省 / 深圳市 / 福田区'));
+assert.ok(regionOption('广东省 / 深圳市 / 福田区'));
 failBatch = false; submit(); await settle();
 const request = calls.filter(call => call.url === '/api/v1/device-regions' && call.options.method === 'PUT').at(-1);
 assert.deepEqual(JSON.parse(request.options.body), {device_ids: ['online'], region: null});
-assert.equal(regionButton('广东省 / 深圳市 / 福田区'), undefined);
-assert.equal(element('current-region').textContent, '广东省 / 深圳市');
+assert.equal(regionOption('广东省 / 深圳市 / 福田区'), undefined);
+assert.equal(element('region-filter').value, regionOption('广东省 / 深圳市').value);
 assert.equal(element('open-batch').hidden, true);
 assert.equal(records[0].region.district, '南山区');
 assert.equal(records[1].region, null);
-await click('region-unassigned');
+chooseRegion('未归类');
 assert.equal(rowName(0), '福田网关');
 ''')
 
@@ -363,7 +371,7 @@ assert.equal(rowName(0), '福田网关');
 const oldRegion = {province: '广东省', city: '深圳市', district: '旧区名'};
 records = [{device_id: created.device_id, display_name: created.display_name, enabled: true, region: oldRegion}];
 await click('refresh');
-assert.ok(regionButton('广东省 / 深圳市 / 旧区名'));
+assert.ok(regionOption('广东省 / 深圳市 / 旧区名'));
 await clickRow(0, 'manage-device');
 assert.equal(element('edit-district').value, '旧区名');
 assert.equal(element('edit-province').disabled, true);
@@ -372,7 +380,7 @@ await save();
 assert.deepEqual(JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body), {display_name: '保存设备名称', enabled: true, grants: []});
 assert.deepEqual(records[0].region, oldRegion);
 await click('close-editor'); failRegionCatalog = false; await click('refresh');
-regionButton('广东省 / 深圳市 / 旧区名').listeners.click();
+chooseRegion('广东省 / 深圳市 / 旧区名');
 await clickRow(0, 'manage-device');
 assert.equal(element('edit-province').disabled, false);
 assert.equal(element('edit-district').value, '旧区名');
@@ -380,11 +388,11 @@ await save();
 assert.equal('region' in JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body), false);
 change('edit-district', ''); await save();
 assert.deepEqual(JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body).region, {province: '广东省', city: '深圳市', district: null});
-assert.equal(element('current-region').textContent, '广东省 / 深圳市');
+assert.equal(element('region-filter').value, regionOption('广东省 / 深圳市').value);
 const unassigned = element('edit-province').children.find(option => option.textContent === '未归类');
 change('edit-province', unassigned.value); await save();
 assert.equal(JSON.parse(calls.filter(call => call.options.method === 'PUT').at(-1).options.body).region, null);
-assert.equal(element('current-region').textContent, '全部设备');
+assert.equal(element('region-filter').value, regionOption('全部地区').value);
 assert.equal(rowButton(0, 'device-region').textContent, '未归类');
 ''', region_catalog_fails=True)
 
@@ -408,7 +416,7 @@ await clickRow(0, 'manage-device');
 assert.equal(calls.at(-1).url, `/api/v1/devices/${created.device_id}/grants`);
 assert.equal(element('selected-title').textContent, created.display_name, '管理中的设备名称');
 assert.equal(element('selected-id').textContent, created.device_id);
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 await assertCleared();
 ''')
 
@@ -466,54 +474,116 @@ for (const button of document.querySelectorAll('button')) assert.equal(button.di
 assert.equal(element('credential').value, created.token);
 ''')
 
-    # 管理在模态窗口中打开，关闭和 Escape 都清除选择、权限以及一次性凭据。
-    def test_manage_dialog_open_close_and_escape_cleanup(self):
+    # 详情与列表并排使用，关闭和 Escape 清除选择、权限以及一次性凭据。
+    def test_manage_pane_open_close_escape_and_focus(self):
         self.run_scenario(r'''
-assert.equal(element('editor').tagName, 'dialog');
-assert.equal(element('editor').open, false);
+assert.equal(element('editor').tagName, 'aside');
+assert.equal(element('editor').hidden, true);
 await create();
 element('grants').append(new Element('', 'div'));
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
+assert.equal(document.activeElement, element('selected-title'));
 assert.equal(element('settings-fields').hidden, false);
 assert.equal(element('grants').children.length, 1);
 assert.equal(vm.runInContext('selected.device_id', context), created.device_id);
 await click('reveal');
 await click('close-editor');
-assert.equal(element('editor').open, false);
+assert.equal(element('editor').hidden, true);
+assert.equal(document.activeElement, element('open-create'));
 assert.equal(vm.runInContext('selected', context), null);
 assert.equal(element('grants').children.length, 0);
 assert.equal(element('settings-fields').hidden, true);
 await assertCleared();
 assert.equal(element('devices').children[0].className, '');
-await clickRow(0, 'manage-device');
-assert.equal(element('editor').open, true);
+await clickRow(0, 'device-name');
+assert.equal(element('editor').hidden, false);
+assert.equal(document.activeElement, element('selected-title'));
 assert.equal(element('selected-title').textContent, created.display_name);
 await click('rotate'); await click('reveal');
-assert.equal(escapeDialog('editor').defaultPrevented, false);
-assert.equal(element('editor').open, false);
+assert.equal(escapeEditor().defaultPrevented, true);
+assert.equal(element('editor').hidden, true);
+assert.equal(document.activeElement, rowButton(0, 'device-name'));
 assert.equal(vm.runInContext('selected', context), null);
 await assertCleared();
 ''')
 
-    # 保存失败在弹窗内反馈并保留草稿，保存成功仍在当前弹窗继续管理。
-    def test_manage_save_errors_and_success_keep_dialog_open(self):
+    def test_manage_pane_keeps_both_drafts_while_using_list_and_guards_discard(self):
+        self.run_scenario(r'''
+const first = {device_id: 'first', display_name: '研发网关', enabled: true, online: true};
+const second = {device_id: 'second', display_name: '现场网关', enabled: true, online: false};
+records = [first, second];
+accountRecords = [{id: 'operator', username: 'worker', display_name: '人员', role: 'operator', enabled: true}];
+await click('refresh'); await clickRow(0, 'manage-device');
+element('display-name').value = '新名称';
+await click('editor-access-tab');
+assert.equal(element('editor-info').hidden, true);
+assert.equal(element('editor-access').hidden, false);
+assert.equal(element('editor-access-tab').attributes['aria-pressed'], 'true');
+remoteAccess('operator').click();
+const sameDeviceRequestCount = calls.length;
+await clickRow(0, 'device-name');
+assert.equal(calls.length, sameDeviceRequestCount);
+assert.equal(confirmations.length, 0);
+assert.equal(remoteAccess('operator').checked, true);
+await click('view-offline');
+assert.equal(rowName(0), second.display_name);
+assert.equal(element('selected-title').textContent, first.display_name);
+const requestCount = calls.length;
+confirmResult = false;
+await clickRow(0, 'device-name'); await click('close-editor'); await click('refresh');
+assert.equal(escapeEditor(element('selected-title')).defaultPrevented, true);
+assert.equal(calls.length, requestCount);
+assert.equal(confirmations.filter(text => text.includes('未保存')).length, 4);
+assert.equal(element('editor').hidden, false);
+await click('editor-info-tab');
+assert.equal(element('display-name').value, '新名称');
+assert.equal(remoteAccess('operator').checked, true);
+const leave = {prevented: false, preventDefault() {this.prevented = true;}};
+windowEvents.beforeunload(leave); assert.equal(leave.prevented, true);
+confirmResult = true; failGrants = true;
+await clickRow(0, 'device-name');
+assert.equal(element('selected-title').textContent, first.display_name);
+assert.equal(element('display-name').value, '新名称');
+assert.equal(remoteAccess('operator').checked, true);
+failGrants = false;
+await clickRow(0, 'device-name');
+assert.equal(element('selected-title').textContent, second.display_name);
+assert.equal(element('editor-info').hidden, false);
+assert.equal(element('display-name').value, second.display_name);
+assert.equal(remoteAccess('operator').checked, false);
+leave.prevented = false; windowEvents.beforeunload(leave); assert.equal(leave.prevented, false);
+''')
+
+    def test_invalid_name_moves_from_permissions_to_basic_info(self):
+        self.run_scenario(r'''
+await create(); await click('editor-access-tab');
+element('display-name').value = '';
+element('display-name').validity.valid = false;
+await save();
+assert.equal(element('editor-info').hidden, false);
+assert.equal(document.activeElement, element('display-name'));
+assert.equal(calls.filter(call => call.options.method === 'PUT').length, 0);
+''')
+
+    # 保存失败在详情中反馈并保留草稿，保存成功后继续管理当前设备。
+    def test_manage_save_errors_and_success_keep_pane_open(self):
         self.run_scenario(r'''
 await create(); failDeviceUpdate = true;
 element('display-name').value = '修改后的名称';
 const form = element('edit-form');
 form.listeners.submit({target: form, preventDefault() {}}); await settle();
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 assert.equal(element('display-name').value, '修改后的名称');
 assert.equal(element('editor-message').textContent, '设备保存失败');
 assert.equal(element('editor-message').className, 'status-banner error');
 assert.equal(element('credential').value, created.token);
 failDeviceUpdate = false;
 form.listeners.submit({target: form, preventDefault() {}}); await settle();
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 assert.equal(element('selected-title').textContent, '修改后的名称');
 assert.match(element('editor-message').textContent, /设备设置和权限已保存/);
 await click('delete');
-assert.equal(element('editor').open, false);
+assert.equal(element('editor').hidden, true);
 assert.equal(element('devices').children.length, 0);
 assert.equal(vm.runInContext('selected', context), null);
 await assertCleared();
@@ -528,15 +598,15 @@ form.listeners.submit({target: form, preventDefault() {}});
 assert.equal(vm.runInContext('busy', context), true);
 assert.equal(element('close-editor').disabled, true);
 element('close-editor').listeners.click();
-assert.equal(escapeDialog('editor').defaultPrevented, true);
-assert.equal(element('editor').open, true);
+assert.equal(escapeEditor().defaultPrevented, true);
+assert.equal(element('editor').hidden, false);
 assert.equal(vm.runInContext('selected.device_id', context), created.device_id);
 while (!finishDeviceUpdate) await new Promise(resolve => setImmediate(resolve));
 finishDeviceUpdate(); await settle();
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 assert.equal(element('close-editor').disabled, false);
 await click('close-editor');
-assert.equal(element('editor').open, false);
+assert.equal(element('editor').hidden, true);
 await assertCleared();
 ''')
 
@@ -558,13 +628,13 @@ assert.equal(records[0].display_name, created.display_name);
 assert.equal(element('display-name').value, '统一修改');
 assert.equal(element('enabled').checked, false);
 assert.equal(remoteAccess('operator').checked, true);
-assert.equal(element('editor').open, true);
+assert.equal(element('editor').hidden, false);
 failDeviceUpdate = false; holdDeviceUpdate = true;
 const form = element('edit-form');
 form.listeners.submit({target: form, preventDefault(){}});
 form.listeners.submit({target: form, preventDefault(){}});
 element('close-editor').listeners.click();
-assert.equal(escapeDialog('editor').defaultPrevented, true);
+assert.equal(escapeEditor().defaultPrevented, true);
 while (!finishDeviceUpdate) await new Promise(resolve => setImmediate(resolve));
 assert.equal(calls.filter(call => call.options.method === 'PUT').length, 2);
 finishDeviceUpdate(); await settle();
@@ -608,12 +678,12 @@ assert.ok(!element('editor-message').textContent.includes('动态授权未锁定
 for (const control of element('grants').querySelectorAll('input')) assert.equal(control.disabled,false);
 ''')
 
-    # 首次读取权限失败时不能打开一个可保存旧权限的空管理窗口。
-    def test_manage_load_failure_does_not_open_dialog(self):
+    # 首次读取权限失败时保留设备列表，避免提交其他设备的权限。
+    def test_manage_load_failure_does_not_open_pane(self):
         self.run_scenario(r'''
 await create(); await click('close-editor'); failGrants = true;
 await clickRow(0, 'manage-device');
-assert.equal(element('editor').open, false);
+assert.equal(element('editor').hidden, true);
 assert.equal(vm.runInContext('selected', context), null);
 assert.equal(element('message').textContent, '读取设备权限失败');
 assert.equal(element('grants').children.length, 0);

@@ -43,21 +43,22 @@
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
     #status:empty { display: none; }
-    .workspace-sidebar :is(.panel-heading, .panel-body) { padding: 10px; }
-    .catalog-views { gap: 4px; margin-bottom: 8px; }
-    .view-button { flex: 1; padding: 5px; font-size: 11px; white-space: nowrap; }
-    #catalog { display: grid; gap: 3px; margin-top: 8px; max-height: max(150px, calc(100vh - 340px)); overflow: auto; }
+    .pcd-picker > summary { justify-content: space-between; }
+    .pcd-picker > summary::after { content: '⌄' / ''; color: var(--muted); }
+    .pcd-picker .template-dropdown { padding: 8px; }
+    #editor-title { display: block; overflow-wrap: anywhere; }
+    #catalog, #removed-templates { display: grid; gap: 3px; margin-top: 8px; }
+    #catalog { max-height: min(48vh, 340px); overflow: auto; }
     .catalog-item { width: 100%; display: block; padding: 7px 8px; text-align: left; overflow-wrap: anywhere; }
     .catalog-item small { display: block; color: var(--muted); }
-    .catalog-item[aria-current="true"], .view-button[aria-pressed="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--link); }
+    :is(.catalog-item[aria-current="true"], .point-properties[aria-expanded="true"]) { background: var(--selected); border-color: var(--selected-border); color: var(--link); }
     .catalog-row { display: flex; gap: 5px; align-items: center; }
-    #editor > .panel-heading { position: sticky; top: 0; z-index: 3; background: var(--surface); border-radius: 8px 8px 0 0; }
-    #editor-title { overflow-wrap: anywhere; }
-    #editor > .panel-body { padding: 0; }
+    .catalog-search { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .catalog-search input { flex: 1 1 160px; }
+    #removed-templates .catalog-row { padding: 4px 0; border-bottom: 1px solid var(--border); }
+    #draft-status:empty { display: none; }
     .editor-section { padding: 12px 14px; }
     .pcd-metadata { border-bottom: 1px solid var(--border); }
-    .pcd-metadata > summary { padding: 8px 14px; cursor: pointer; font-weight: 600; }
-    .pcd-metadata .form-grid { padding-top: 0; }
     .point-scroll { margin-top: 9px; }
     .point-table { min-width: 620px; }
     .point-table :is(th, td) { padding: 6px; vertical-align: top; }
@@ -65,14 +66,17 @@
     .point-table td:first-child { min-width: 110px; }
     .point-table td:last-child { width: 175px; }
     .point-table :is(input, select) { padding: 5px; }
-    .point-table details { margin-bottom: 5px; }
+    .point-table .actions { gap: 5px; }
+    .point-table .actions button { padding: 5px 7px; }
+    .point-table tr:has(.point-properties[aria-expanded="true"]) { background: var(--selected); }
     .properties, .block-header { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    #inspector-title { overflow-wrap: anywhere; }
     .block { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
     .block summary { overflow-wrap: anywhere; }
     .block-header { grid-template-columns: 2fr 1fr 1fr; margin: 8px 0; }
     .block-actions { margin-top: 8px; }
     .length-mismatch { color: var(--danger); }
-    @media (max-width: 760px) { #catalog { max-height: 200px; } }
+    @media (min-width: 961px) { .pcd-inspector-body { position: sticky; top: 0; } }
     @media (max-width: 430px) { .block-header { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -85,53 +89,80 @@
   <main class="page-content">
     <div class="page-heading">
       <div><h1>点表工作台</h1><p class="page-summary">维护协议模板和点位定义</p></div>
-      <div class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" class="primary" type="button">＋ 新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
+      <div id="library-controls" class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" class="primary" type="button">＋ 新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
     </div>
-    <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates">Modbus RTU / TCP</a><a href="/pcd-templates" aria-current="page">DLT645 PCD</a></nav>
     <div id="status" class="status-banner" role="status">正在读取点表库…</div>
-    <div class="workspace-split">
-      <section class="panel workspace-sidebar" aria-label="点表目录">
-        <div class="panel-heading"><h2>点表目录</h2><button id="refresh" class="quiet" type="button">刷新</button></div>
-        <div class="panel-body">
-          <div class="actions catalog-views" aria-label="目录视图"><button id="library-view" class="view-button" aria-pressed="true" type="button">全部点表</button><button id="trash-view" class="view-button" aria-pressed="false" type="button">回收站</button></div>
-          <label>搜索模板<input id="search" type="search" placeholder="名称、厂家、型号或规约"></label>
-          <div id="catalog"></div>
-        </div>
-      </section>
-      <section class="panel" id="editor-empty"><div class="empty-state">选择或新建一张 PCD 点表。</div></section>
-      <form class="panel" id="editor" aria-label="PCD 点表编辑" hidden>
-        <div class="panel-heading">
-          <div><h2 id="editor-title">点表详情</h2><small class="muted" id="draft-status"></small></div>
-          <div class="actions"><button id="download" type="button">导出草稿</button><button id="delete" class="danger" type="button">移入回收站</button><button id="save" class="primary" type="submit">保存点表</button></div>
-        </div>
-        <div class="panel-body">
-          <fieldset id="editor-fields">
-            <details id="template-info" class="pcd-metadata" open>
-              <summary>模板信息</summary>
-              <div class="editor-section form-grid">
-                <label>模板名称<input id="name" required maxlength="256"></label>
-                <label>厂家<input id="manufacturer" maxlength="256"></label>
-                <label>型号（逗号或换行分隔）<textarea id="models" rows="2"></textarea></label>
-                <label>规约来源或版本<input id="protocol-version" maxlength="256"></label>
-                <label class="wide">适用说明（每行一项）<textarea id="notes" rows="3"></textarea></label>
+    <section class="panel" aria-label="PCD 点表库">
+      <div class="template-protocol-bar">
+        <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates">Modbus RTU / TCP</a><a href="/pcd-templates" aria-current="page">DLT645 PCD</a></nav>
+        <button id="trash-view" class="quiet" type="button" aria-expanded="false" aria-controls="trash">回收站</button>
+      </div>
+      <div id="library">
+        <div class="template-toolbar">
+          <details id="template-picker" class="template-picker pcd-picker">
+            <summary id="picker-toggle"><span class="template-picker-label"><small>当前模板</small><strong id="editor-title">选择点表</strong></span></summary>
+            <div class="template-dropdown">
+              <div class="catalog-search">
+                <input id="search" aria-label="搜索模板" type="search" placeholder="名称、厂家、型号或规约">
+                <button id="refresh" class="quiet" type="button">刷新</button>
               </div>
-            </details>
+              <div id="catalog"></div>
+            </div>
+          </details>
+          <div class="actions" id="editor-actions" hidden>
+            <small class="muted" id="draft-status"></small>
+            <button id="toggle-template-info" class="quiet" type="button" aria-controls="template-info" aria-expanded="false">模板信息</button>
+            <button id="download" type="button">导出草稿</button>
+            <button id="delete" class="danger" type="button">移入回收站</button>
+            <button id="save" class="primary" type="submit" form="editor">保存点表</button>
+          </div>
+        </div>
+        <div class="empty-state" id="editor-empty">选择或新建一张 PCD 点表。</div>
+        <form id="editor" aria-label="PCD 点表编辑" hidden>
+          <fieldset id="editor-fields">
+            <section id="template-info" class="pcd-metadata editor-section form-grid" aria-labelledby="toggle-template-info" hidden>
+              <label>模板名称<input id="name" required maxlength="256"></label>
+              <label>厂家<input id="manufacturer" maxlength="256"></label>
+              <label>型号（逗号或换行分隔）<textarea id="models" rows="2"></textarea></label>
+              <label>规约来源或版本<input id="protocol-version" maxlength="256"></label>
+              <label class="wide">适用说明（每行一项）<textarea id="notes" rows="3"></textarea></label>
+            </section>
             <div class="account-tabs" role="group" aria-label="点表字段">
               <button id="point-title" aria-controls="point-section" aria-pressed="true" type="button">单点</button>
               <button id="block-title" aria-controls="block-section" aria-pressed="false" type="button">数据块</button>
             </div>
-            <section id="point-section" class="editor-section" aria-labelledby="point-title">
-              <button id="add-point" type="button">＋ 添加单点</button>
-              <div id="points"></div>
-            </section>
-            <section id="block-section" class="editor-section" aria-labelledby="block-title" hidden>
-              <button id="add-block" type="button">＋ 添加数据块</button>
-              <div id="blocks"></div>
-            </section>
+            <div id="point-workspace" class="template-layout">
+              <div class="template-main">
+                <section id="point-section" class="editor-section" aria-labelledby="point-title">
+                  <button id="add-point" type="button">＋ 添加单点</button>
+                  <div id="points"></div>
+                </section>
+                <section id="block-section" class="editor-section" aria-labelledby="block-title" hidden>
+                  <button id="add-block" type="button">＋ 添加数据块</button>
+                  <div id="blocks"></div>
+                </section>
+              </div>
+              <aside id="point-inspector" class="template-inspector" aria-labelledby="inspector-title" hidden>
+                <div class="pcd-inspector-body">
+                  <div class="panel-heading"><h2 id="inspector-title">点位属性</h2><button id="close-inspector" class="quiet" type="button" aria-label="关闭点位属性">×</button></div>
+                  <div id="point-properties" class="panel-body"></div>
+                </div>
+              </aside>
+            </div>
           </fieldset>
+        </form>
+      </div>
+      <section id="trash" aria-labelledby="trash-title" hidden>
+        <div class="template-toolbar"><h2 id="trash-title">回收站</h2><span class="muted">删除后保留 90 天</span></div>
+        <div class="panel-body">
+          <div class="catalog-search">
+            <input id="trash-search" aria-label="搜索回收站" type="search" placeholder="名称、厂家、型号或规约">
+            <button id="refresh-trash" class="quiet" type="button">刷新</button>
+          </div>
+          <div id="removed-templates"></div>
         </div>
-      </form>
-    </div>
+      </section>
+    </section>
   </main>
   <script>
     'use strict';
@@ -146,6 +177,8 @@
     let baseline = '';
     let busy = false;
     let trash = false;
+    const inspectorPoints = new Map();
+    let activeInspector = null;
 
     function make(tag, text, className) {
       const node = document.createElement(tag);
@@ -192,13 +225,15 @@
     function renderState() {
       $('editor-empty').hidden = draft !== null;
       $('editor').hidden = draft === null;
-      $('editor-title').textContent = draft?.name || '新建 PCD 点表';
+      $('editor-actions').hidden = draft === null;
+      $('editor-title').textContent = draft ? draft.name || '新建 PCD 点表' : '选择点表';
       $('editor-fields').disabled = busy;
-      for (const id of ['save', 'download']) $(id).disabled = busy || draft === null;
+      for (const id of ['save', 'download', 'toggle-template-info']) $(id).disabled = busy || draft === null;
       $('delete').hidden = record === null;
       $('delete').disabled = busy;
-      for (const id of ['import', 'new-template', 'refresh', 'library-view', 'trash-view', 'logout']) $(id).disabled = busy;
+      for (const id of ['import', 'new-template', 'refresh', 'refresh-trash', 'trash-view', 'logout']) $(id).disabled = busy;
       $('draft-status').textContent = dirty() ? '有未保存的改动' : record ? `平台版本 ${record.revision}` : '';
+      if (activeInspector) $('inspector-title').textContent = activeInspector.item.tag || activeInspector.prefix;
     }
 
     async function operation(work) {
@@ -218,10 +253,10 @@
     }
 
     function renderCatalog() {
-      const query = $('search').value.trim().toLowerCase();
-      const visible = records.filter(item => [item.name, item.manufacturer, ...item.models, item.protocol_version].some(value => value.toLowerCase().includes(query)));
-      $('library-view').setAttribute('aria-pressed', String(!trash));
-      $('trash-view').setAttribute('aria-pressed', String(trash));
+      const query = $(trash ? 'trash-search' : 'search').value.trim().toLowerCase();
+      const visible = records.filter(item =>
+        [item.name, item.manufacturer, ...item.models, item.protocol_version].some(value => value.toLowerCase().includes(query)),
+      );
       const rows = visible.map(item => {
         const row = make('div', undefined, 'catalog-row');
         if (trash) {
@@ -238,30 +273,59 @@
         }
         return row;
       });
-      $('catalog').replaceChildren(...(rows.length ? rows : [make('p', query ? '没有匹配的点表' : trash ? '回收站为空' : '暂无点表', 'muted')]));
+      $(trash ? 'removed-templates' : 'catalog').replaceChildren(
+        ...(rows.length ? rows : [make('p', query ? '没有匹配的点表' : trash ? '回收站为空' : '暂无点表', 'muted')]),
+      );
     }
 
     async function loadCatalog(showTrash = trash) {
       records = await request(showTrash ? `${base}/trash` : base);
+    }
+
+    function showTrashView(showTrash) {
       trash = showTrash;
+      $('trash-view').textContent = trash ? '返回点表' : '回收站';
+      $('trash-view').setAttribute('aria-expanded', String(trash));
+      $('trash').hidden = !trash;
+      $('library').hidden = trash;
+      $('library-controls').hidden = trash;
+      closePicker();
+    }
+
+    function closePicker(restoreFocus = false) {
+      $('template-picker').open = false;
+      if (restoreFocus) $('picker-toggle').focus();
     }
 
     function openTemplate(id) {
-      if (record?.id === id || !discardChanges()) return;
+      if (record?.id === id) {
+        closePicker(true);
+        return;
+      }
+      if (!discardChanges()) return;
+      if ($('template-picker').open) $('search').focus();
       void operation(async () => {
         const selected = await request(`${base}/${id}`);
         setDraft(structuredClone(selected.template), selected);
+        if ($('template-picker').open) closePicker(true);
         message('已读取平台点表');
       });
+    }
+
+    function showTemplateInfo(visible) {
+      $('template-info').hidden = !visible;
+      $('toggle-template-info').setAttribute('aria-expanded', String(visible));
     }
 
     function setDraft(template, saved = null, {imported = false, preserveView = false} = {}) {
       draft = template;
       record = saved;
       baseline = imported ? '' : JSON.stringify(template);
+      showPointInspector(null);
+      closePicker();
       if (draft) {
         if (!preserveView) {
-          $('template-info').open = !saved;
+          showTemplateInfo(!saved);
           showFields(draft.points.length || !draft.blocks.length ? 'point' : 'block');
         }
         for (const [control, field] of Object.entries({'name': 'name', 'manufacturer': 'manufacturer', 'protocol-version': 'protocol_version'})) $(control).value = draft[field];
@@ -310,6 +374,61 @@
       return label;
     }
 
+    function showPointInspector(entry) {
+      if (activeInspector) {
+        activeInspector.fields.hidden = true;
+        activeInspector.opener.setAttribute('aria-expanded', 'false');
+      }
+      activeInspector = entry ?? null;
+      $('point-inspector').hidden = !activeInspector;
+      $('point-workspace').classList.toggle('has-inspector', Boolean(activeInspector));
+      if (activeInspector) {
+        activeInspector.fields.hidden = false;
+        activeInspector.opener.setAttribute('aria-expanded', 'true');
+        $('inspector-title').textContent = activeInspector.item.tag || activeInspector.prefix;
+      }
+    }
+
+    function createPointInspector(item, block, prefix) {
+      const fields = make('div', undefined, 'properties');
+      fields.hidden = true;
+      for (const [key, label] of [['offset_decimal', '偏移'], ['deadband_decimal', '死区'], ['unit', '单位'], ['note', '说明']]) {
+        fields.append(labeled(label, bindField(`${prefix}${label}`, item, key, {optional: true})));
+      }
+      let byteIndex;
+      if (item.data_type === 'BOOL' && item.access === 'read') {
+        byteIndex = bindField(`${prefix}字节索引`, item, 'byte_index', {type: 'number', min: 0, max: Math.max(0, (item.data_len ?? 1) - 1), optional: true});
+        fields.append(
+          labeled('字节索引', byteIndex),
+          labeled('位索引', bindField(`${prefix}位索引`, item, 'bit_index', {type: 'number', min: 0, max: 7, optional: true})),
+        );
+      }
+      if (block && item.data_type === 'STRING') {
+        const trim = make('input');
+        trim.type = 'checkbox';
+        trim.checked = item.trim_right_space !== false;
+        trim.addEventListener('change', () => { item.trim_right_space = trim.checked; renderState(); });
+        const label = labeled('去除尾部空格', trim);
+        label.className = 'check-label wide';
+        fields.append(label);
+      }
+      const opener = button('属性', () => {
+        showPointInspector(inspectorPoints.get(item));
+        $('close-inspector').focus();
+      }, 'point-properties');
+      opener.setAttribute('aria-label', `编辑${prefix}属性`);
+      opener.setAttribute('aria-controls', 'point-inspector');
+      opener.setAttribute('aria-expanded', 'false');
+      inspectorPoints.set(item, {item, group: block ? 'block' : 'point', prefix, fields, opener, byteIndex});
+      return opener;
+    }
+
+    function closePointInspector() {
+      const opener = activeInspector?.opener;
+      showPointInspector(null);
+      opener?.focus();
+    }
+
     function tagsTable(items, block, refreshLength) {
       if (!items.length) return make('p', block ? '暂无块子项' : '暂无单点', 'muted');
       const wrapper = make('div', undefined, 'table-scroll point-scroll');
@@ -327,7 +446,11 @@
         const cell = node => row.insertCell().append(node);
         cell(bindField(`${prefix}标签`, item, 'tag', {maxLength: 256}));
         if (!block) cell(bindField(`${prefix} DI`, item, 'di', {maxLength: 8, upper: true}));
-        cell(bindField(`${prefix}字节数`, item, 'data_len', {type: 'number', min: 1, max: 250}, refreshLength));
+        cell(bindField(`${prefix}字节数`, item, 'data_len', {type: 'number', min: 1, max: 250}, () => {
+          const byteIndex = inspectorPoints.get(item)?.byteIndex;
+          if (byteIndex) byteIndex.max = String(Math.max(0, (item.data_len ?? 1) - 1));
+          refreshLength?.();
+        }));
         cell(bindField(`${prefix}数据类型`, item, 'data_type', {choices: kinds.map(kind => [kind, kind])}, kind => {
           if (kind !== 'BOOL') {
             delete item.bit_index;
@@ -338,36 +461,17 @@
           renderPointsAndBlocks();
         }));
         cell(block ? make('span', '只读') : bindField(`${prefix}访问属性`, item, 'access', {choices: access}, value => {
-          if (value !== 'read' && item.bit_index !== undefined) {
+          if (item.data_type !== 'BOOL') return;
+          if (value !== 'read' && (item.bit_index !== undefined || item.byte_index !== undefined)) {
             delete item.bit_index;
             delete item.byte_index;
-            if (item.data_type === 'BOOL') item.data_len = 1;
-            renderPointsAndBlocks();
+            item.data_len = 1;
           }
+          renderPointsAndBlocks();
         }));
         cell(bindField(`${prefix}倍率`, item, 'scale_decimal', {optional: true}));
-        const commands = row.insertCell();
-        const extra = make('details');
-        extra.append(make('summary', '属性'));
-        const properties = make('div', undefined, 'properties');
-        for (const [key, label] of [['offset_decimal', '偏移'], ['deadband_decimal', '死区'], ['unit', '单位'], ['note', '说明']]) {
-          properties.append(labeled(label, bindField(`${prefix}${label}`, item, key, {optional: true})));
-        }
-        if (item.data_type === 'BOOL' && item.access === 'read') {
-          properties.append(labeled('字节索引', bindField(`${prefix}字节索引`, item, 'byte_index', {type: 'number', min: 0, max: Math.max(0, (item.data_len ?? 1) - 1), optional: true})));
-          properties.append(labeled('位索引', bindField(`${prefix}位索引`, item, 'bit_index', {type: 'number', min: 0, max: 7, optional: true})));
-        }
-        if (block && item.data_type === 'STRING') {
-          const trim = make('input');
-          trim.type = 'checkbox';
-          trim.checked = item.trim_right_space !== false;
-          trim.addEventListener('change', () => { item.trim_right_space = trim.checked; renderState(); });
-          const label = labeled('去除尾部空格', trim);
-          label.className = 'check-label wide';
-          properties.append(label);
-        }
-        extra.append(properties);
         const actions = make('div', undefined, 'actions');
+        actions.append(createPointInspector(item, block, prefix));
         if (block) {
           for (const [delta, label] of [[-1, '上移'], [1, '下移']]) {
             const move = button(label, () => {
@@ -383,7 +487,7 @@
         const remove = button('删除', () => { items.splice(index, 1); renderPointsAndBlocks(); renderState(); }, 'danger');
         remove.setAttribute('aria-label', `删除${prefix}`);
         actions.append(remove);
-        commands.append(extra, actions);
+        cell(actions);
       });
       wrapper.append(table);
       return wrapper;
@@ -394,6 +498,8 @@
     }
 
     function renderPointsAndBlocks() {
+      const inspectedPoint = activeInspector?.item;
+      inspectorPoints.clear();
       $('point-title').textContent = `单点（${draft.points.length}）`;
       $('block-title').textContent = `数据块（${draft.blocks.length}）`;
       $('points').replaceChildren(tagsTable(draft.points, false));
@@ -426,9 +532,15 @@
         refreshLength();
         return section;
       }));
+      const properties = document.createDocumentFragment();
+      // 隐藏的属性仍在表单内，保存时可定位到首个未通过校验的点位。
+      for (const entry of inspectorPoints.values()) properties.append(entry.fields);
+      $('point-properties').replaceChildren(properties);
+      showPointInspector(inspectorPoints.get(inspectedPoint));
     }
 
     function showFields(group) {
+      if (activeInspector && activeInspector.group !== group) showPointInspector(null);
       for (const field of ['point', 'block']) {
         const active = field === group;
         $(`${field}-section`).hidden = !active;
@@ -438,19 +550,39 @@
 
     $('point-title').addEventListener('click', () => showFields('point'));
     $('block-title').addEventListener('click', () => showFields('block'));
+    $('close-inspector').addEventListener('click', closePointInspector);
+    $('point-inspector').addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closePointInspector();
+      }
+    });
     let revealingInvalidField = false;
     $('editor').addEventListener('invalid', event => {
       if (revealingInvalidField) return;
       revealingInvalidField = true;
       setTimeout(() => { revealingInvalidField = false; }, 0);
+      const invalidProperties = event.target.closest('.properties');
+      if (invalidProperties) {
+        const entry = [...inspectorPoints.values()].find(candidate => candidate.fields === invalidProperties);
+        if (entry) {
+          showFields(entry.group);
+          showPointInspector(entry);
+          const block = entry.opener.closest('details');
+          if (block) block.open = true;
+        }
+        return;
+      }
       const section = event.target.closest('#point-section, #block-section');
       if (section) showFields(section.id === 'point-section' ? 'point' : 'block');
+      if (event.target.closest('#template-info')) showTemplateInfo(true);
       for (let disclosure = event.target.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) disclosure.open = true;
     }, true);
 
     $('new-template').addEventListener('click', () => {
       if (!discardChanges()) return;
       setDraft({schema_version: 1, protocol: 'DLT645', protocol_variant: 'PCD', name: '', manufacturer: '', models: [], protocol_version: '', notes: [], points: [], blocks: []});
+      $('name').focus();
     });
     $('import').addEventListener('click', () => { if (discardChanges()) $('import-file').click(); });
     $('import-file').addEventListener('change', event => {
@@ -465,10 +597,33 @@
         message('已导入为草稿，保存后加入平台点表库');
       });
     });
-    $('search').addEventListener('input', renderCatalog);
-    for (const [id, showTrash] of [['refresh', null], ['library-view', false], ['trash-view', true]]) {
-      $(id).addEventListener('click', () => void operation(async () => { await loadCatalog(showTrash ?? trash); message('已刷新点表目录'); }));
+    $('template-picker').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && $('template-picker').open) {
+        event.preventDefault();
+        closePicker(true);
+      }
+    });
+    $('picker-toggle').addEventListener('click', event => {
+      if (busy && !$('template-picker').open) event.preventDefault();
+    });
+    document.addEventListener('click', event => {
+      const picker = $('template-picker');
+      if (picker.open && !event.composedPath().includes(picker)) closePicker();
+    });
+    for (const id of ['search', 'trash-search']) $(id).addEventListener('input', renderCatalog);
+    for (const id of ['refresh', 'refresh-trash']) {
+      $(id).addEventListener('click', () => void operation(async () => { await loadCatalog(); message('已刷新点表目录'); }));
     }
+    $('trash-view').addEventListener('click', async () => {
+      await operation(async () => {
+        const next = !trash;
+        await loadCatalog(next);
+        showTrashView(next);
+        message('');
+      });
+      $('trash-view').focus();
+    });
+    $('toggle-template-info').addEventListener('click', () => showTemplateInfo($('template-info').hidden));
     for (const [id, field] of Object.entries({name: 'name', manufacturer: 'manufacturer', 'protocol-version': 'protocol_version', models: 'models', notes: 'notes'})) {
       $(id).addEventListener('input', (event) => {
         const value = event.target.value;
@@ -488,7 +643,7 @@
       });
     });
     $('delete').addEventListener('click', () => {
-      if (!record || !window.confirm(`将「${record.template.name}」移入回收站？`)) return;
+      if (!record || !window.confirm(`将「${record.template.name}」移入回收站？${dirty() ? '未保存的改动将被丢弃。' : ''}`)) return;
       void operation(async () => {
         await request(`${base}/${record.id}`, 'DELETE', undefined, record.revision);
         setDraft(null);

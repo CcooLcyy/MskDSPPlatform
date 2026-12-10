@@ -43,15 +43,12 @@
   <link rel="stylesheet" href="/assets/platform.css">
   <style>
     #message { margin-bottom: 10px; overflow-wrap: anywhere; }
-    .workbench.catalog-collapsed { grid-template-columns: minmax(0, 1fr); }
-    .workbench.catalog-collapsed:not([data-view="trash"]) .catalog-panel { display: none; }
+    #template-toolbar { position: sticky; top: 0; z-index: 5; border-radius: 8px 8px 0 0; background: var(--surface); }
+    #toggle-catalog::after { content: '▾'; color: var(--muted); font-size: 11px; }
     .catalog-panel .panel-heading, .catalog-panel .panel-body { padding: 10px; }
-    .catalog-tabs { display: flex; gap: 4px; padding: 8px 8px 3px; }
-    .catalog-tabs button { flex: 1; padding: 5px 4px; font-size: 11px; white-space: nowrap; }
-    .catalog-tabs button[aria-pressed="true"] { background: var(--selected); color: var(--link); border-color: var(--selected-border); }
     .nav-count { margin-left: 3px; font-size: 10px; color: var(--muted); }
     .catalog-search label { font-size: 12px; }
-    #template-list { display: grid; gap: 3px; padding: 0; margin: 8px 0 0; list-style: none; max-height: calc(100vh - 340px); min-height: 80px; overflow: auto; }
+    #template-list { display: grid; gap: 3px; padding: 0; margin: 8px 0 0; list-style: none; }
     .template-card { display: grid; gap: 2px; width: 100%; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
     .template-card strong { color: var(--text); font-size: 13px; }
     .template-card span { color: var(--muted); font-size: 11px; }
@@ -60,10 +57,8 @@
     .capacity-note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
     #list-empty { padding: 22px 5px; color: var(--muted); font-size: 12px; text-align: center; }
     #editor-panel { min-width: 0; overflow: visible; }
-    .editor-heading { position: sticky; top: 0; z-index: 5; background: var(--surface); border-radius: 8px 8px 0 0; }
-    .editor-heading > div { min-width: 0; }
-    #editor-title { font-size: 17px; overflow-wrap: anywhere; }
-    #record-info { display: block; margin-top: 4px; font-size: 11px; }
+    .editor-heading { min-width: 0; padding: 0; border: 0; }
+    #record-info { font-size: 11px; }
     .editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
     #draft-status { color: var(--muted); font-size: 12px; }
     .action-menu { position: relative; }
@@ -87,9 +82,8 @@
     .point-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px; }
     .point-toolbar h3 { margin: 0; font-size: 13px; }
     .point-toolbar-actions { display: flex; gap: 7px; align-items: center; }
-    #open-properties { display: none; }
+    #open-properties[aria-expanded="true"] { display: none; }
     .points-section { padding: 0; }
-    .point-area { display: grid; grid-template-columns: minmax(0, 1fr) clamp(220px, 22vw, 280px); }
     .point-navigation { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 10px 12px; }
     .point-filters { display: grid; grid-template-columns: minmax(100px, 1.5fr) repeat(2, minmax(80px, 1fr)); gap: 8px; }
     .point-filters label { font-size: 11px; }
@@ -101,8 +95,8 @@
     .point-table :is(th, td) { padding: 7px; overflow-wrap: anywhere; }
     .point-table th { position: sticky; top: 0; z-index: 1; background: var(--subtle); color: var(--muted); font-weight: 600; white-space: nowrap; }
     .point-table td:nth-child(2), .point-table td:nth-child(3) { white-space: nowrap; }
-    .point-table tr[aria-selected="true"] { background: var(--selected); }
-    .point-table tr[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 var(--link); }
+    .properties-open .point-table tr[aria-selected="true"]:not([aria-invalid="true"]) { background: var(--selected); }
+    .properties-open .point-table tr[aria-selected="true"]:not([aria-invalid="true"]) td:first-child { box-shadow: inset 2px 0 var(--link); }
     .point-table tr[aria-invalid="true"] { box-shadow: inset 3px 0 var(--danger); background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
     .point-table td[aria-invalid="true"] { color: var(--danger); text-decoration: underline wavy; }
     .point-table .point-select { padding: 0; border: 0; background: transparent; color: var(--link); text-align: left; min-height: 26px; overflow-wrap: anywhere; font-weight: 600; }
@@ -113,10 +107,8 @@
     .table-scroll-hint { margin: 0; color: var(--muted); font-size: 11px; }
     .point-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     #point-page-status { color: var(--muted); font-size: 11px; }
-    .property-panel { min-width: 0; border-inline-start: 1px solid var(--border); background: var(--subtle); }
     .property-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
     .property-header strong { font-size: 12px; }
-    .property-close { display: none; }
     .point-form { min-width: 0; padding: 0; border: 0; }
     .point-form > .section-heading { padding: 12px; margin: 0; align-items: flex-start; }
     #point-title { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
@@ -137,11 +129,10 @@
     .delete-area p, .workspace-footer { margin: 0; color: var(--muted); font-size: 11px; }
     .workspace-footer { margin-top: 12px; }
     .property-backdrop { display: none; }
-    .workbench[data-view="trash"] { display: block; }
-    .workbench[data-view="trash"] .catalog-panel { border: 0; border-radius: inherit; background: var(--surface); }
+    .workbench[data-view="trash"] #template-toolbar { position: static; display: block; padding: 0; border: 0; }
+    .workbench[data-view="trash"] .template-picker { max-width: none; }
+    .workbench[data-view="trash"] .catalog-panel { position: static; width: auto; max-height: none; overflow: visible; border: 0; border-radius: inherit; box-shadow: none; }
     .workbench[data-view="trash"] .catalog-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px; border-bottom: 1px solid var(--border); }
-    .workbench[data-view="trash"] .catalog-tabs { padding: 0; border: 0; }
-    .workbench[data-view="trash"] .catalog-tabs button { flex: 0 0 auto; padding: 7px 12px; white-space: nowrap; }
     .workbench[data-view="trash"] .catalog-heading > .panel-heading { padding: 0; border: 0; }
     .workbench[data-view="trash"] .catalog-search { max-width: 420px; }
     .workbench[data-view="trash"] #template-list { display: block; margin: 0; min-height: 0; max-height: none; overflow: visible; }
@@ -155,17 +146,12 @@
     .trash-card span:nth-child(5) { grid-column: 3; grid-row: 1 / 4; }
     .trash-card button { grid-column: 4; grid-row: 1 / 4; margin: 0; justify-self: end; }
     @media (max-width: 960px) {
-      .point-area { grid-template-columns: minmax(0, 1fr); }
-      #open-properties { display: inline-flex; }
-      .property-panel { display: none; position: fixed; top: 0; bottom: 0; right: 0; width: min(390px, 92vw); z-index: 51; border-radius: 0; overflow-y: auto; box-shadow: -10px 0 30px var(--shadow); }
-      .properties-open .property-panel { display: block; }
+      .property-panel { position: fixed; top: 0; bottom: 0; right: 0; width: min(390px, 92vw); z-index: 51; border-radius: 0; overflow-y: auto; box-shadow: -10px 0 30px var(--shadow); }
       .properties-open .property-backdrop { display: block; position: fixed; inset: 0; z-index: 50; width: 100%; height: 100%; border: 0; border-radius: 0; background: color-mix(in srgb, var(--text) 40%, transparent); }
       .property-header { position: sticky; top: 0; background: var(--surface); z-index: 2; }
-      .property-close { display: inline-flex; }
       .point-table-wrap { max-height: calc(100vh - 350px); }
     }
     @media (max-width: 760px) {
-      #template-list { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 210px; }
       .trash-card { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
       .trash-card strong, .trash-card span:nth-child(n) { grid-column: 1; grid-row: auto; }
       .trash-card button { grid-column: 2; grid-row: 1 / 6; }
@@ -188,23 +174,32 @@
     </header>
     <div class="app-content">
       <main class="page-content">
-        <div class="page-heading"><div><h1 id="page-title">点表工作台</h1><p id="page-summary" class="page-summary">维护协议模板和点位定义</p></div><div id="library-controls" class="page-actions"><button id="toggle-catalog" class="quiet" type="button" aria-expanded="true" aria-controls="library-panel">收起目录</button><button id="import" type="button">导入 JSON</button><button id="new-template" class="primary" type="button">＋ 新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></div>
-        <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates" aria-current="page">Modbus RTU / TCP</a><a href="/pcd-templates">DLT645 PCD</a></nav>
+        <div class="page-heading"><div><h1 id="page-title">点表工作台</h1><p id="page-summary" class="page-summary">维护协议模板和点位定义</p></div><div id="library-controls" class="page-actions"><button id="import" type="button">导入 JSON</button><button id="new-template" class="primary" type="button">＋ 新建点表</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></div>
         <div id="message" class="status-banner" role="status" aria-live="polite">正在读取点表库…</div>
-        <div id="workbench" class="workspace-split workbench" data-view="library">
-          <section id="library-panel" class="panel workspace-sidebar catalog-panel" aria-label="点表目录">
-            <div class="catalog-heading"><div class="catalog-tabs" aria-label="点表目录视图"><button id="library-view" type="button" aria-pressed="true">全部点表<span id="library-total" class="nav-count">—</span></button><button id="trash-view" type="button" aria-pressed="false">回收站<span id="trash-total" class="nav-count">—</span></button></div>
-            <div class="panel-heading"><div id="catalog-heading-info" class="section-heading"><h2 id="library-title">全部点表</h2><span id="catalog-count" class="badge">读取中</span></div><button id="refresh" class="quiet" type="button">刷新</button></div></div>
-            <div class="panel-body">
-              <div id="catalog-search" class="catalog-search"><label>搜索点表<input id="search" type="search" placeholder="名称、厂家、型号或协议" autocomplete="off"></label></div>
-              <ul id="template-list"></ul><p id="list-empty" hidden>暂无点表。新建或导入一张模板开始使用。</p>
-              <p id="capacity-note" class="capacity-note">最多 1000 张 · 每张 10000 点 / 10 MiB</p>
+        <div id="workbench" class="panel workbench" data-view="library">
+          <div class="template-protocol-bar">
+            <nav class="account-tabs" aria-label="模板协议"><a href="/modbus-templates" aria-current="page">Modbus RTU / TCP</a><a href="/pcd-templates">DLT645 PCD</a></nav>
+            <div class="actions"><button id="library-view" class="quiet" type="button" aria-pressed="true" hidden>返回点表<span id="library-total" class="nav-count">—</span></button><button id="trash-view" class="quiet" type="button" aria-pressed="false">回收站<span id="trash-total" class="nav-count">—</span></button></div>
+          </div>
+          <div id="template-toolbar" class="template-toolbar">
+            <div id="catalog-picker" class="template-picker">
+              <button id="toggle-catalog" type="button" aria-expanded="false" aria-controls="library-panel"><span class="template-picker-label"><small>当前模板</small><strong id="editor-title">选择点表</strong></span></button>
+              <section id="library-panel" class="template-dropdown catalog-panel" aria-label="点表目录" hidden>
+                <div class="catalog-heading"><div class="panel-heading"><div id="catalog-heading-info" class="section-heading"><h2 id="library-title">全部点表</h2><span id="catalog-count" class="badge">读取中</span></div><button id="refresh" class="quiet" type="button">刷新</button></div></div>
+                <div class="panel-body">
+                  <div id="catalog-search" class="catalog-search"><label>搜索点表<input id="search" type="search" placeholder="名称、厂家、型号或协议" autocomplete="off"></label></div>
+                  <ul id="template-list"></ul><p id="list-empty" hidden>暂无点表。新建或导入一张模板开始使用。</p>
+                  <p id="capacity-note" class="capacity-note">最多 1000 张 · 每张 10000 点 / 10 MiB</p>
+                </div>
+              </section>
             </div>
-          </section>
-          <section id="editor-panel" class="panel" aria-label="点表编辑工作区">
-            <div id="editor-empty" class="empty-state"><span class="empty-symbol" aria-hidden="true">▦</span><strong>打开一张点表</strong><span>从目录选择，或新建、导入模板开始编辑。</span></div>
+            <div id="template-actions-bar" class="editor-heading" hidden>
+              <div class="editor-actions"><span id="record-info" class="muted"></span><span id="draft-status" role="status"></span><details id="template-actions" class="action-menu"><summary>更多操作</summary><div class="action-menu-body"><button id="copy-template" type="button">另存为新模板</button><button id="download" type="button">下载已保存版本</button><button id="reload-record" type="button">重新读取已保存版本</button></div></details><button id="export-draft" type="button">导出草稿</button><button id="save" class="primary" type="button">保存点表</button></div>
+            </div>
+          </div>
+          <section id="editor-panel" aria-label="点表编辑工作区">
+            <div id="editor-empty" class="empty-state"><strong>打开一张点表</strong><span>从上方选择模板，或新建、导入点表。</span></div>
             <div id="editor" hidden>
-              <div class="panel-heading editor-heading"><div><h2 id="editor-title">点表详情</h2><span id="record-info" class="muted"></span></div><div class="editor-actions"><span id="draft-status" role="status"></span><details id="template-actions" class="action-menu"><summary>更多操作</summary><div class="action-menu-body"><button id="copy-template" type="button">另存为新模板</button><button id="download" type="button">下载已保存版本</button><button id="export-draft" type="button">导出当前草稿</button><button id="reload-record" type="button">重新读取已保存版本</button></div></details><button id="save" class="primary" type="button">保存点表</button></div></div>
               <div class="template-foldouts"><details id="metadata-details" class="foldout"><summary><span class="template-summary"><span>模板信息 · 展开编辑</span><span id="metadata-summary"></span></span></summary><div class="editor-section"><fieldset id="metadata" class="form-grid"><label>模板名称<input id="meta-name" type="text" maxlength="256" aria-describedby="error-meta-name"><span id="error-meta-name" class="field-error" hidden></span></label>
 <label>厂家<input id="meta-manufacturer" type="text" maxlength="256" aria-describedby="error-meta-manufacturer"><span id="error-meta-manufacturer" class="field-error" hidden></span></label>
 <label>型号（每行一个）<textarea id="meta-models" rows="2" aria-describedby="error-meta-models"></textarea><span id="error-meta-models" class="field-error" hidden></span></label>
@@ -213,7 +208,7 @@
 <label>地址基准<select id="meta-address_base" aria-describedby="error-meta-address_base"><option value="0">0 基地址</option><option value="1">1 基地址</option></select><span id="error-meta-address_base" class="field-error" hidden></span></label></fieldset><p class="hint">模板 ID 用于上位机导入识别；需要独立副本时，使用“另存为新模板”。</p></div></details>
               <details id="extras-details" class="foldout"><summary>说明与来源文件</summary><div class="foldout-body"><div class="section-heading"><h3>模板说明</h3><button id="add-note" class="quiet" type="button">添加说明</button></div><div id="notes" tabindex="-1"></div><span id="error-notes" class="field-error" hidden></span><div class="section-heading source-heading"><h3>来源文件</h3><button id="add-source" class="quiet" type="button">添加来源</button></div><div id="sources" tabindex="-1"></div><span id="error-sources" class="field-error" hidden></span></div></details>
               </div>
-              <div class="editor-section points-section"><div class="point-area"><div class="point-navigation"><div class="point-toolbar"><h3 id="point-count">点位</h3><div class="point-toolbar-actions"><button id="open-properties" class="quiet" type="button" aria-expanded="false" aria-controls="property-panel">点位属性</button><button id="add-point" type="button">＋ 添加点位</button></div></div><div class="point-filters"><label><span class="visually-hidden">查找点位</span><input id="point-search" type="search" placeholder="标签 / 分组 / 地址" autocomplete="off"></label><label><span class="visually-hidden">分组</span><select id="point-group-filter"><option value="">全部分组</option></select></label><label><span class="visually-hidden">读写方式</span><select id="point-access-filter"><option value="">全部点位</option><option value="read">读取</option><option value="write">写入</option></select></label></div><div class="column-options"><span>显示列</span><label><input id="show-function-code" type="checkbox">功能码</label><label><input id="show-group" type="checkbox">分组</label></div><div class="table-scroll point-table-wrap"><table class="data-table point-table" aria-label="点位列表"><thead><tr><th scope="col">标签</th><th scope="col">地址</th><th scope="col">类型</th><th scope="col">倍率</th><th scope="col">单位</th><th id="column-function-code" scope="col" hidden>功能码</th><th id="column-group" scope="col" hidden>分组</th></tr></thead><tbody id="point-list"></tbody></table></div><p class="table-scroll-hint">地址、倍率、单位可双击或按 Enter 编辑；修改写入草稿，点击保存后生效。</p><div class="point-pagination"><button id="point-prev" class="quiet" type="button">上一页</button><span id="point-page-status" role="status"></span><button id="point-next" class="quiet" type="button">下一页</button></div></div><button id="property-backdrop" class="property-backdrop" type="button" aria-label="关闭点位属性"></button><aside id="property-panel" class="property-panel" aria-label="点位属性"><div class="property-header"><strong>点位属性</strong><button id="close-properties" class="quiet property-close" type="button">关闭</button></div><fieldset id="point-editor" class="point-form"><div class="section-heading"><h3 id="point-title">点位编辑</h3><button id="remove-point" class="quiet danger" type="button">移除点位</button></div>
+              <div class="editor-section points-section"><div id="point-area" class="template-layout"><div class="template-main point-navigation"><div class="point-toolbar"><h3 id="point-count">点位</h3><div class="point-toolbar-actions"><button id="open-properties" class="quiet" type="button" aria-expanded="false" aria-controls="property-panel">点位属性</button><button id="add-point" type="button">＋ 添加点位</button></div></div><div class="point-filters"><label><span class="visually-hidden">查找点位</span><input id="point-search" type="search" placeholder="标签 / 分组 / 地址" autocomplete="off"></label><label><span class="visually-hidden">分组</span><select id="point-group-filter"><option value="">全部分组</option></select></label><label><span class="visually-hidden">读写方式</span><select id="point-access-filter"><option value="">全部点位</option><option value="read">读取</option><option value="write">写入</option></select></label></div><div class="column-options"><span>显示列</span><label><input id="show-function-code" type="checkbox">功能码</label><label><input id="show-group" type="checkbox">分组</label></div><div class="table-scroll point-table-wrap"><table class="data-table point-table" aria-label="点位列表"><thead><tr><th scope="col">标签</th><th scope="col">地址</th><th scope="col">类型</th><th scope="col">倍率</th><th scope="col">单位</th><th id="column-function-code" scope="col" hidden>功能码</th><th id="column-group" scope="col" hidden>分组</th></tr></thead><tbody id="point-list"></tbody></table></div><p class="table-scroll-hint">地址、倍率、单位可双击或按 Enter 编辑；修改写入草稿，点击保存后生效。</p><div class="point-pagination"><button id="point-prev" class="quiet" type="button">上一页</button><span id="point-page-status" role="status"></span><button id="point-next" class="quiet" type="button">下一页</button></div></div><button id="property-backdrop" class="property-backdrop" type="button" aria-label="关闭点位属性"></button><aside id="property-panel" class="template-inspector property-panel" aria-label="点位属性" hidden><div class="property-header"><strong>点位属性</strong><button id="close-properties" class="quiet" type="button">关闭</button></div><fieldset id="point-editor" class="point-form"><div class="section-heading"><h3 id="point-title">点位编辑</h3><button id="remove-point" class="quiet danger" type="button">移除点位</button></div>
                 <details id="point-basic" class="property-group" open><summary>基本信息</summary><div class="property-body"><div class="form-grid"><label>标签<input id="point-tag" type="text" maxlength="256" aria-describedby="error-point-tag"><span id="error-point-tag" class="field-error" hidden></span></label>
 <label>分组<input id="point-group" type="text" maxlength="256" aria-describedby="error-point-group"><span id="error-point-group" class="field-error" hidden></span></label>
 <label>单位<input id="point-unit" type="text" maxlength="64" aria-describedby="error-point-unit"><span id="error-point-unit" class="field-error" hidden></span></label>
@@ -565,17 +560,24 @@ function createTemplateClient({fetchImpl,onChange,confirmDiscard = () => true,on
 const element = id => document.getElementById(id);
 const POINT_PAGE_SIZE = 50;
 let selectedPoint = 0, pointPage = 0, shownDraft = null, renderedList = '', renderedPoints = '', renderedExtras = '', groupFingerprint = '', displayedError = null;
-let catalogCollapsed = false;
+let catalogOpen = false, catalogRevision = 0;
 let inlineEdit = null, propertyWasModal = false, propertyReturnFocus = null;
 const narrowProperties = () => Boolean(window.matchMedia?.('(max-width: 960px)').matches);
+function showCatalog(open, moveFocus = false) {
+  if (open !== catalogOpen) catalogRevision++;
+  catalogOpen = open;
+  element('toggle-catalog').setAttribute('aria-expanded',String(open));
+  element('library-panel').hidden = !open && element('workbench').getAttribute('data-view') !== 'trash';
+  if (moveFocus) element(open ? 'search' : 'toggle-catalog').focus();
+}
 function showProperties(open, focus = false) {
   const panel = element('property-panel'), modal = open && narrowProperties();
   const enteringModal = modal && !propertyWasModal;
-  if (enteringModal) {
-    const active = document.activeElement;
-    propertyReturnFocus = active && !panel.contains?.(active) ? active : element('open-properties');
-  }
+  const active = document.activeElement;
+  if (open && active && !panel.contains?.(active)) propertyReturnFocus = active;
+  panel.hidden = !open;
   element('editor-panel').classList.toggle('properties-open',open);
+  element('point-area').classList.toggle('has-inspector',open);
   element('open-properties').setAttribute('aria-expanded',String(open));
   panel.setAttribute('role',modal ? 'dialog' : 'complementary');
   if (modal) panel.setAttribute('aria-modal','true');
@@ -585,8 +587,9 @@ function showProperties(open, focus = false) {
   if (!open && focus) {
     const original = propertyReturnFocus;
     const target = original?.isConnected !== false && original?.getClientRects?.().length ? original : element('open-properties');
-    target.focus(); propertyReturnFocus = null;
+    target.focus();
   }
+  if (!open) propertyReturnFocus = null;
 }
 function make(tag, content, className) {
   const node = document.createElement(tag);
@@ -617,7 +620,15 @@ function renderList(state) {
     const row = make('li'), button = make('button',undefined,'template-card'); button.type = 'button';
     button.setAttribute('aria-pressed',String(item.id === state.record?.id)); button.disabled = state.pending || !state.authorized;
     button.append(make('strong',item.name),make('span',`${item.manufacturer || '未填写厂家'} · ${(item.models || []).join(' / ') || '未填写型号'}`),make('span',`${item.point_count} 点 · ${item.address_base} 基 · ${item.protocol_version || '未填写协议'}`),make('span',`更新：${formatTime(item.updated_at)} · 版本 ${item.revision}`));
-    button.addEventListener('click',() => client.load(item.id)); row.append(button); element('template-list').append(row);
+    button.addEventListener('click',async () => {
+      const opening = catalogRevision;
+      if (client.snapshot().record?.id !== item.id) {
+        if (catalogOpen) element('search').focus();
+        await client.load(item.id);
+      }
+      if (catalogOpen && opening === catalogRevision && client.snapshot().record?.id === item.id) showCatalog(false,true);
+    });
+    row.append(button); element('template-list').append(row);
   }
   element('list-empty').hidden = items.length > 0;
   element('template-list').hidden = items.length === 0;
@@ -777,6 +788,7 @@ function renderPoints(state) {
   element('point-prev').disabled = state.pending || pointPage === 0;
   element('point-next').disabled = state.pending || pointPage >= pages-1;
   element('point-count').textContent = `点位 · ${points.length} / ${MAX_POINTS}`;
+  element('open-properties').disabled = state.pending || !state.authorized || !points.length;
   element('point-editor').hidden = !points.length;
   element('point-title').textContent = `编辑第 ${selectedPoint+1} 个点位${points[selectedPoint]?.tag ? ` · ${points[selectedPoint].tag}` : ''}`;
   element('point-editor').disabled = state.pending || !state.authorized;
@@ -845,8 +857,14 @@ function render(state) {
   if (state.pending) finishInline();
   element('username').textContent = state.username;
   const inTrash = state.view === 'trash';
-  if (inTrash || !state.draft) showProperties(false);
+  if (inTrash || !state.draft?.points.length) showProperties(false);
   element('workbench').setAttribute('data-view',state.view);
+  element('toggle-catalog').hidden = inTrash;
+  element('template-actions-bar').hidden = inTrash || !state.draft;
+  element('library-view').hidden = !inTrash;
+  element('trash-view').hidden = inTrash;
+  if (inTrash) showCatalog(false);
+  else element('library-panel').hidden = !catalogOpen;
   element('editor-panel').hidden = inTrash;
   element('library-controls').hidden = inTrash;
   element('catalog-heading-info').hidden = inTrash;
@@ -858,9 +876,11 @@ function render(state) {
   element('page-summary').textContent = inTrash ? '删除的点表保留 90 天，可在到期前恢复。' : '维护协议模板和点位定义';
   element('library-total').textContent = state.listLoaded ? String(state.list.length) : '—';
   element('trash-total').textContent = state.trashLoaded ? String(state.trash.length) : '—';
+  element('library-total').hidden = !state.listLoaded;
+  element('trash-total').hidden = !state.trashLoaded;
   const loaded = inTrash ? state.trashLoaded : state.listLoaded;
   element('catalog-count').textContent = loaded ? `${(inTrash ? state.trash : state.list).length} 张` : '读取中';
-  element('message').textContent = state.error || (state.pending ? '正在处理，请稍候…' : state.notice || (inTrash ? '' : '选择或导入一张点表开始编辑。'));
+  element('message').textContent = state.error || (state.pending ? '正在处理，请稍候…' : state.notice);
   element('message').hidden = !element('message').textContent;
   element('message').classList.toggle('error',Boolean(state.error));
   element('editor-panel').setAttribute('aria-busy',String(state.pending));
@@ -868,11 +888,12 @@ function render(state) {
   element('import-file').disabled = state.pending || !state.authorized;
   renderList(state);
   element('editor').hidden = !state.draft; element('editor-empty').hidden = Boolean(state.draft);
-  if (!state.draft) { shownDraft = null; clearFieldErrors(); return; }
+  if (!state.draft) { element('editor-title').textContent = '选择点表'; shownDraft = null; clearFieldErrors(); return; }
   element('editor-title').textContent = state.draft.name || '未命名点表';
   if (shownDraft !== state.draft) {
     inlineEdit = null;
     const sameTemplate = shownDraft?.id === state.draft.id;
+    if (!sameTemplate) showProperties(false);
     shownDraft = state.draft; selectedPoint = sameTemplate ? Math.min(selectedPoint,Math.max(0,state.draft.points.length-1)) : 0; pointPage = Math.floor(selectedPoint / POINT_PAGE_SIZE); renderedPoints = ''; renderedExtras = ''; groupFingerprint = ''; element('point-search').value = ''; element('point-group-filter').value = ''; element('point-access-filter').value = '';
     for (const key of ['id','name','manufacturer','protocol_version','address_base']) element(`meta-${key}`).value = state.draft[key];
     element('meta-models').value = state.draft.models.join('\n');
@@ -919,16 +940,18 @@ element('property-panel').addEventListener('keydown',event => {
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
 });
-element('toggle-catalog').addEventListener('click',() => {
-  catalogCollapsed = !catalogCollapsed;
-  element('workbench').classList.toggle('catalog-collapsed',catalogCollapsed);
-  element('toggle-catalog').setAttribute('aria-expanded',String(!catalogCollapsed));
-  element('toggle-catalog').textContent = catalogCollapsed ? '展开目录' : '收起目录';
+element('toggle-catalog').addEventListener('click',() => showCatalog(!catalogOpen,true));
+element('catalog-picker').addEventListener('keydown',event => {
+  if (catalogOpen && event.key === 'Escape') { event.preventDefault(); showCatalog(false,true); }
+});
+window.addEventListener('click',event => {
+  if (catalogOpen && !event.composedPath().includes(element('catalog-picker'))) showCatalog(false);
 });
 element('refresh').addEventListener('click',() => client.refresh());
 let hashRevision = 0;
 async function navigateView(view, updateHash = true) {
-  if (client.snapshot().pending || client.snapshot().stopped) return;
+  const before = client.snapshot();
+  if (before.pending || before.stopped) return;
   const startingHash = window.location.hash, startingRevision = hashRevision;
   if (view === 'trash') await client.loadTrash(); else client.showLibrary();
   const actual = client.snapshot().view;
@@ -936,6 +959,7 @@ async function navigateView(view, updateHash = true) {
   // 前进或后退可先离开再回到同一地址，修订号同时保留这段导航意图。
   if (window.location.hash !== startingHash || hashRevision !== startingRevision) { await syncHashView(); return; }
   if (window.location.hash !== `#${actual}`) window.history.pushState(null,'',`#${actual}`);
+  if (before.view !== actual) element(actual === 'trash' ? 'library-view' : 'trash-view').focus();
 }
 element('library-view').addEventListener('click',() => navigateView('library'));
 element('trash-view').addEventListener('click',() => navigateView('trash'));
@@ -962,10 +986,25 @@ element('save').addEventListener('click',() => { finishInline(); element('templa
 element('copy-template').addEventListener('click',() => client.copyTemplate());
 element('logout').addEventListener('click',() => client.logout());
 element('reload-record').addEventListener('click',() => { const state = client.snapshot(); if (state.record) client.load(state.record.id); });
-element('add-point').addEventListener('click',() => { const previous = client.snapshot().draft.points.length; client.addPoint(); const state = client.snapshot(); if (state.draft.points.length > previous) { selectedPoint = state.draft.points.length-1; pointPage = Math.floor(selectedPoint / POINT_PAGE_SIZE); element('point-search').value = ''; element('point-group-filter').value = ''; element('point-access-filter').value = ''; pointValues(state.draft.points[selectedPoint]); render(state); } });
+element('add-point').addEventListener('click',() => {
+  const previous = client.snapshot().draft.points.length;
+  client.addPoint();
+  const points = client.snapshot().draft.points;
+  if (points.length === previous) return;
+  pointPage = Math.floor((points.length-1) / POINT_PAGE_SIZE);
+  for (const id of ['point-search','point-group-filter','point-access-filter']) element(id).value = '';
+  selectPoint(points.length-1);
+  element('point-basic').open = true;
+  element('point-tag').focus();
+});
 element('remove-point').addEventListener('click',() => {
   const point = client.snapshot().draft?.points[selectedPoint];
-  if (point && window.confirm(`删除点位“${point.tag}”？保存点表后才会生效。`)) { client.removePoint(selectedPoint); const state = client.snapshot(); if (state.draft.points.length) pointValues(state.draft.points[selectedPoint]); render(state); }
+  if (!point || !window.confirm(`删除点位“${point.tag}”？保存点表后才会生效。`)) return;
+  client.removePoint(selectedPoint);
+  const state = client.snapshot();
+  if (state.draft.points.length) pointValues(state.draft.points[selectedPoint]);
+  else element('add-point').focus();
+  render(state);
 });
 element('add-note').addEventListener('click',() => client.editMetadata('notes',[...client.snapshot().draft.notes,'']));
 element('add-source').addEventListener('click',() => client.editMetadata('sources',[...client.snapshot().draft.sources,{file:'',sha256:''}]));
