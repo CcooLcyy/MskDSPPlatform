@@ -27,7 +27,7 @@ let active = null, chosen = null;
 class Element {
   constructor(id = '', tagName = '') {
     this.id = id; this.tagName = tagName; this.value = ''; this.type = '';
-    this.textContent = ''; this.hidden = true; this.disabled = false;
+    this.textContent = ''; this.hidden = !!id; this.disabled = false;
     this.className = ''; this.open = false; this.scrolls = [];
     this.children = []; this.listeners = {}; this.style = {}; this.dataset = {}; this.attributes = {};
   }
@@ -38,6 +38,17 @@ class Element {
   reset() { this.fields = {}; if (this.id === 'create-form') element('create-name').value = ''; }
   showModal() { this.open = true; }
   close() { const wasOpen = this.open; this.open = false; if (wasOpen) this.listeners.close?.(); }
+  click() {
+    if (this.disabled) return;
+    const event = {target: this, currentTarget: this};
+    const checkbox = this.type === 'checkbox';
+    if (checkbox) this.checked = !this.checked;
+    this.listeners.click?.(event);
+    if (checkbox) {
+      this.listeners.input?.(event);
+      this.listeners.change?.(event);
+    }
+  }
   scrollIntoView(options) { this.scrolls.push(options); }
   focus() { active = this; }
   select() { chosen = this; }
@@ -59,6 +70,8 @@ element('device-status').value = 'all';
 const descendants = root => (root.children || []).flatMap(child => [child, ...descendants(child)]);
 const rowButton = (index, name) => descendants(element('devices').children[index]).find(child => child.className?.split(' ').includes(name));
 const rowName = index => rowButton(index, 'device-name').textContent;
+const grantRow = accountId => element('grants').children.find(row => row.dataset.account === accountId);
+const remoteAccess = accountId => grantRow(accountId).querySelector('[name=allow_remote]');
 const regionButton = path => descendants(element('region-tree')).find(node => node.attributes['aria-label'] === path);
 const document = {
   getElementById: id => { assert.ok(elements.has(id), `页面缺少 ${id}`); return element(id); },
@@ -537,14 +550,14 @@ accountRecords = [{id: 'operator', username: 'worker', display_name: '人员', r
 await create();
 element('display-name').value = '统一修改';
 element('enabled').checked = false;
-element('grants').children[0].querySelector('[name=allow_ssh]').checked = true;
+remoteAccess('operator').click();
 confirmResult = false; await save();
 assert.equal(calls.filter(call => call.options.method === 'PUT').length, 0);
 confirmResult = true; failDeviceUpdate = true; await save();
 assert.equal(records[0].display_name, created.display_name);
 assert.equal(element('display-name').value, '统一修改');
 assert.equal(element('enabled').checked, false);
-assert.equal(element('grants').children[0].querySelector('[name=allow_ssh]').checked, true);
+assert.equal(remoteAccess('operator').checked, true);
 assert.equal(element('editor').open, true);
 failDeviceUpdate = false; holdDeviceUpdate = true;
 const form = element('edit-form');
@@ -557,32 +570,36 @@ assert.equal(calls.filter(call => call.options.method === 'PUT').length, 2);
 finishDeviceUpdate(); await settle();
 const writes=calls.filter(call => call.options.method === 'PUT');
 assert.equal(writes.at(-1).url, `/api/v1/devices/${created.device_id}`);
-assert.deepEqual(JSON.parse(writes.at(-1).options.body), {display_name:'统一修改',enabled:false,grants:[{account_id:'operator',allow_grpc:false,allow_ssh:true}]});
+assert.deepEqual(JSON.parse(writes.at(-1).options.body), {display_name:'统一修改',enabled:false,grants:[{account_id:'operator',allow_grpc:true,allow_ssh:true}]});
 assert.equal(records[0].display_name,'统一修改');
 assert.equal(records[0].enabled,false);
-assert.deepEqual(grantRecords,[{account_id:'operator',allow_grpc:false,allow_ssh:true}]);
+assert.deepEqual(grantRecords,[{account_id:'operator',allow_grpc:true,allow_ssh:true}]);
+assert.equal(remoteAccess('operator').checked, true);
 ''')
 
     def test_save_locks_editor_inputs_and_restores_previous_state_on_success_or_failure(self):
         self.run_scenario(r'''
-accountRecords = [{id:'worker',username:'worker',display_name:'人员',role:'operator',enabled:true}];
+accountRecords = [
+  {id:'worker',username:'worker',display_name:'人员',role:'operator',enabled:true},
+  {id:'other',username:'other',display_name:'另一人员',role:'operator',enabled:true},
+];
 await create();
-const grpc = element('grants').children[0].querySelector('[name=allow_grpc]');
-const ssh = element('grants').children[0].querySelector('[name=allow_ssh]');
-assert.equal(grpc.disabled, false, '创建中的动态授权输入结束后恢复');
-ssh.disabled = true;
-for (const failure of [false, true]) {
+assert.equal(remoteAccess('worker').disabled, false, '创建中的动态授权输入结束后恢复');
+for (const failure of [true, false]) {
+  const worker = remoteAccess('worker');
+  const other = remoteAccess('other');
+  other.disabled = true;
   holdDeviceUpdate = true; failDeviceUpdate = failure; finishDeviceUpdate = null;
   const form = element('edit-form');
   form.listeners.submit({target:form,preventDefault(){}});
-  for (const control of [element('display-name'),element('enabled'),grpc,ssh]) assert.equal(control.disabled,true,'保存期间锁定设备输入');
+  for (const control of [element('display-name'),element('enabled'),worker,other]) assert.equal(control.disabled,true,'保存期间锁定设备输入');
   assert.equal(element('create-name').disabled,false,'设备编辑锁不影响创建表单');
   while (!finishDeviceUpdate) await new Promise(resolve => setImmediate(resolve));
   finishDeviceUpdate(); await settle();
   assert.equal(element('display-name').disabled,false);
   assert.equal(element('enabled').disabled,false);
-  assert.equal(grpc.disabled,false);
-  assert.equal(ssh.disabled,true,'恢复原有禁用状态');
+  assert.equal(remoteAccess('worker').disabled,false);
+  assert.equal(remoteAccess('other').disabled,failure,'失败保留草稿控件原有禁用状态，成功使用重新渲染的状态');
 }
 // 操作过程中 select 新建的授权控件同样要锁定，结束后解除。
 await vm.runInContext(`operation(async()=>{await select(selected,true); if(!$('grants').querySelectorAll('input').every(input=>input.disabled)) throw Error('动态授权未锁定');})`,context);

@@ -108,8 +108,10 @@ body:has(dialog[open]) { overflow: hidden; }
 .credential-row { display: flex; gap: 8px; margin-top: 7px; }
 .credential-row input { flex: 1; }
 .credential-row button { flex-shrink: 0; }
-#grants > div { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+#grants > div { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 #grants > div > span { flex: 1; min-width: 180px; }
+.legacy-grant:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; color: var(--muted); font-size: 13px; }
+.legacy-grant button { padding: 4px 8px; font-size: inherit; }
 @media (max-width: 760px) {
   .page-content { padding-top: 24px; }
   .device-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -234,7 +236,7 @@ body:has(dialog[open]) { overflow: hidden; }
       <p id="edit-region-unavailable" class="hint" hidden>地区目录暂不可用。</p>
     </fieldset>
   </form>
-  <h3>账号权限</h3><p class="hint">上位机管理员自动拥有全部设备的模块访问和 SSH / 纵密维护权限；运维人员仅可访问明确授权的设备。模块访问包含配置与控制操作；SSH / 纵密维护允许远程 SSH 及纵密管理通路检测，SSH 登录仍需设备系统账号认证。旧版历史授权需重新保存确认。</p>
+  <h3>账号权限</h3><p class="hint">上位机管理员自动拥有全部已启用设备的远程访问权限。运维人员按设备授权。远程访问包含模块配置与控制，以及设备已开放的 SSH / 纵密维护服务。SSH 登录仍需设备系统账号认证。已生效的原单项授权继续有效，勾选远程访问并保存可授予完整权限。</p>
   <div id="grants"></div>
   <div class="actions editor-actions"><button id="save-device" class="primary" type="submit" form="edit-form">保存修改</button><div class="actions"><button id="rotate" type="button">轮换接入令牌</button><button id="delete" class="danger" type="button">删除设备</button></div></div>
   </div></div>
@@ -442,17 +444,38 @@ async function select(device,keepCredential=false){
   const current=await api(`/api/v1/devices/${encodeURIComponent(device.device_id)}/grants`);
   accounts=latestAccounts;selected=device;$('selected-title').textContent=device.display_name;$('selected-id').textContent=device.device_id;render();
   $('display-name').value=device.display_name;$('enabled').checked=device.enabled;editRegion.set(device.region??null);$('settings-fields').hidden=false;openEditor(device);
+  renderGrants(accounts,current);
+}
+function renderGrants(accountRecords,grants){
   const root=$('grants');root.replaceChildren();
-  for(const account of accounts){
-    const grant=current.find(g=>g.account_id===account.id),row=document.createElement('div');
+  for(const account of accountRecords){
+    const grant=grants.find(g=>g.account_id===account.id),row=document.createElement('div');
     row.dataset.account=account.id;row.dataset.role=account.role;row.style.margin='10px 0';
     const name=document.createElement('span');name.textContent=`${account.display_name}（${account.username}）${account.enabled?'':' · 已停用'}　`;row.append(name);
     if(account.role==='admin'){
-      const automatic=document.createElement('span');automatic.textContent='管理员 · 自动拥有全部权限（模块访问、SSH / 纵密维护）';row.append(automatic);
+      const automatic=document.createElement('span');automatic.textContent='管理员 · 自动拥有全部权限';row.append(automatic);
     }else{
-      for(const[key,text]of[['allow_grpc','模块访问'],['allow_ssh','SSH / 纵密维护']]){
-        const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.name=key;input.checked=!!grant?.[key];
-        label.append(input,document.createTextNode(text+'　'));row.append(label);
+      const allowGrpc=!!grant?.allow_grpc,allowSsh=!!grant?.allow_ssh;
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.className='check-label';input.type='checkbox';input.name='allow_remote';input.checked=allowGrpc&&allowSsh;
+      input.setAttribute('aria-label',`${account.display_name}（${account.username}）的远程访问`);
+      label.append(input,document.createTextNode('远程访问'));row.append(label);
+      if(allowGrpc!==allowSsh){
+        const originalGrant=allowGrpc?'grpc':'ssh';
+        const description=allowGrpc?'原授权：仅模块访问':'原授权：仅 SSH / 纵密维护';
+        row.dataset.legacyGrant=originalGrant;
+        const legacy=document.createElement('div'),note=document.createElement('span'),revoke=document.createElement('button');
+        legacy.className='legacy-grant';note.textContent=description;
+        revoke.type='button';revoke.textContent='撤销原授权';revoke.disabled=busy;
+        revoke.addEventListener('click',()=>{
+          if(busy)return;
+          const willRevoke=!!row.dataset.legacyGrant;
+          row.dataset.legacyGrant=willRevoke?'':originalGrant;
+          note.textContent=willRevoke?'保存后将撤销原授权':description;
+          revoke.textContent=willRevoke?'保留原授权':'撤销原授权';
+        });
+        input.addEventListener('change',()=>{legacy.hidden=input.checked;});
+        legacy.append(note,revoke);row.append(legacy);
       }
     }
     root.append(row);
@@ -519,9 +542,13 @@ $('edit-form').addEventListener('submit',e=>{e.preventDefault();operation(async(
     message('账号角色已变化，已刷新权限，请确认后重新保存。');return;
   }
   if(!draft.enabled&&!confirm('禁用会断开设备及全部远程会话，继续？'))return;
-  const grants=rows.filter(row=>row.dataset.role==='operator').map(row=>({account_id:row.dataset.account,allow_grpc:row.querySelector('[name=allow_grpc]').checked,allow_ssh:row.querySelector('[name=allow_ssh]').checked})).filter(g=>g.allow_grpc||g.allow_ssh);
+  const grants=rows.filter(row=>row.dataset.role==='operator').map(row=>{
+    const allowRemote=row.querySelector('[name=allow_remote]').checked,legacyGrant=row.dataset.legacyGrant;
+    return {account_id:row.dataset.account,allow_grpc:allowRemote||legacyGrant==='grpc',allow_ssh:allowRemote||legacyGrant==='ssh'};
+  }).filter(g=>g.allow_grpc||g.allow_ssh);
   const updated=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}`,'PUT',{...draft,grants});
   selected=updated;$('selected-title').textContent=updated.display_name;$('display-name').value=updated.display_name;
+  renderGrants(latestAccounts,grants);
   if('region' in draft){
     editRegion.set(updated.region??null);
     updateDevices(devices.map(device=>device.device_id===updated.device_id?updated:device));
