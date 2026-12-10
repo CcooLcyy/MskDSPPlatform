@@ -63,8 +63,7 @@
       <nav class="app-nav" aria-label="平台功能">
         <a class="nav-item" href="/modbus-templates">点表工作台</a>
         <a class="nav-item" href="/software">软件管理</a>
-        <a class="nav-item" href="/accounts">账号管理</a>
-        <a class="nav-item" href="/web-accounts" aria-current="page">Web 账号</a>
+        <a class="nav-item" href="/accounts" aria-current="location">账号管理</a>
         <a class="nav-item" href="/devices">设备管理</a>
         <a class="nav-item" href="/update">平台维护</a>
       </nav>
@@ -74,7 +73,7 @@
       </div>
     </header>
     <main class="page-content">
-      <div class="page-heading"><h1>Web 账号</h1><button id="refresh" type="button" disabled>刷新列表</button></div>
+      <div class="page-heading"><h1>Web 账号</h1><div class="page-actions"><a href="/accounts">上位机账号</a><button id="refresh" type="button" disabled>刷新列表</button></div></div>
       <div id="message" class="status-banner" role="status" aria-live="polite">正在加载 Web 账号…</div>
       <div class="account-layout">
         <section class="panel" aria-labelledby="create-title">
