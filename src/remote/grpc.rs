@@ -25,6 +25,7 @@ const FIRST: Duration = Duration::from_secs(10);
 const ATTACH: Duration = Duration::from_secs(15);
 const DEVICE_HEARTBEAT_INTERVAL_SECONDS: u32 = 5;
 const DEVICE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_TUNNELS_PER_DEVICE: usize = 64;
 type Output<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 #[cfg(test)]
@@ -341,7 +342,7 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                 .values()
                 .filter(|t| t.device_id == open.device_id)
                 .count()
-                >= 16
+                >= MAX_TUNNELS_PER_DEVICE
                 || registry.tunnels.len() >= 4096
             {
                 return Err(Status::resource_exhausted("隧道数量已达上限"));

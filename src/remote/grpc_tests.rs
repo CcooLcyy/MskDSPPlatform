@@ -1367,14 +1367,18 @@ async fn tcp_echo_roundtrip_preserves_binary_tail() {
     assert!(device_heartbeat.await.unwrap_err().is_cancelled());
 }
 
-// 每设备十六条并发额度同时包含待附着及已建立的隧道。
+// 单台设备的前 64 条待附着隧道占满配额，第 65 条被拒绝。
 #[tokio::test]
 async fn per_device_tunnel_limit_counts_pending_requests() {
     let mut f = Fixture::start().await;
-    let (_device_tx, _control) = f.online().await;
+    let (_device_tx, mut control) = f.online().await;
     let mut pending = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..64 {
         pending.push(f.open().await);
+        assert!(matches!(
+            control.message().await.unwrap().unwrap().payload,
+            Some(platform_message::Payload::OpenTunnel(_))
+        ));
     }
     let (tx, rx) = mpsc::channel(1);
     tx.send(frame(tunnel_frame::Payload::Open(TunnelOpen {
