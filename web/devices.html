@@ -42,8 +42,8 @@
 .device-view-count { margin-inline-start: 5px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .device-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
 .device-toolbar input { width: min(100%, 260px); }
-.region-filters { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.region-filters select { width: min(100%, 132px); text-overflow: ellipsis; }
+.region-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: min(100%, 412px); }
+.region-filters select { text-overflow: ellipsis; }
 #region-list-unavailable { margin: 0 14px 12px; }
 .device-table tbody tr:hover { background: var(--subtle); }
 .device-table tbody tr.is-selected { background: var(--selected); }
@@ -107,8 +107,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .device-editor { position: static; max-height: none; overflow: visible; border-inline-start: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 }
 @media (max-width: 600px) {
-  .device-toolbar input, .region-filters { width: 100%; }
-  .region-filters select { flex: 1 1 100px; }
+  .device-toolbar input { width: 100%; }
   .device-table thead { display: none; }
   .device-table tbody { display: block; }
   .device-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--border); }
