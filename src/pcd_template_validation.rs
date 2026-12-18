@@ -38,13 +38,18 @@ fn di(value: &Value, label: &str) -> Result<u32, StoreError> {
     u32::from_str_radix(value, 16).map_err(|_| invalid(format!("{label}不合法")))
 }
 
-type BitPosition = (u64, u64);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Selector {
+    Whole,
+    Bit { byte: u64, bit: u64 },
+    Masked { mask: u64, value: u64 },
+}
 
 struct PointDefinition<'a> {
     fields: &'a Map<String, Value>,
     tag: &'a str,
     length: u64,
-    bit: Option<BitPosition>,
+    selector: Selector,
 }
 
 fn point(raw: &Value, block_item: bool) -> Result<PointDefinition<'_>, StoreError> {
@@ -54,6 +59,7 @@ fn point(raw: &Value, block_item: bool) -> Result<PointDefinition<'_>, StoreErro
         optional.push("trim_right_space");
     } else {
         required.push("di");
+        optional.extend(["enum_mask", "enum_value"]);
     }
     let fields = object(raw, &required, &optional, "PCD 点位")?;
     let tag = text(&fields["tag"], "点位标签", false, 256)?;
@@ -76,17 +82,45 @@ fn point(raw: &Value, block_item: bool) -> Result<PointDefinition<'_>, StoreErro
         .get("byte_index")
         .map(|value| integer(value, 0, length - 1, "字节索引"))
         .transpose()?;
-    let bit = match (kind, access, byte_index, bit_index) {
-        ("BOOL", "read", byte, Some(bit)) => Some((byte.unwrap_or(0), bit)),
-        (_, _, None, None) => None,
+    let selector = match (fields.get("enum_mask"), fields.get("enum_value")) {
+        (Some(mask), Some(value)) => {
+            if kind != "BOOL" || access != "read" || length != 2 {
+                return Err(invalid(format!(
+                    "点位 {tag} 仅支持在 2 字节只读 BOOL 单点配置掩码枚举"
+                )));
+            }
+            if byte_index.is_some() || bit_index.is_some() {
+                return Err(invalid(format!(
+                    "点位 {tag} 的掩码枚举不能与字节或位索引同时配置"
+                )));
+            }
+            let mask = integer(mask, 1, 65535, "枚举掩码")?;
+            let value = integer(value, 0, 65535, "枚举相等值")?;
+            if value & !mask != 0 {
+                return Err(invalid(format!("点位 {tag} 的枚举值超出掩码范围")));
+            }
+            Selector::Masked { mask, value }
+        }
+        (None, None) => match (kind, access, byte_index, bit_index) {
+            ("BOOL", "read", byte, Some(bit)) => Selector::Bit {
+                byte: byte.unwrap_or(0),
+                bit,
+            },
+            (_, _, None, None) => Selector::Whole,
+            _ => {
+                return Err(invalid(format!(
+                    "点位 {tag} 仅支持在只读 BOOL 点位配置位索引"
+                )));
+            }
+        },
         _ => {
             return Err(invalid(format!(
-                "点位 {tag} 仅支持在只读 BOOL 点位配置位索引"
+                "点位 {tag} 必须同时配置枚举掩码和枚举相等值"
             )));
         }
     };
     let valid_length = match kind {
-        "BOOL" => bit.is_some() || length == 1,
+        "BOOL" => selector != Selector::Whole || length == 1,
         "UINT16" => length == 2,
         "UINT32" | "FLOAT" => length == 4,
         "BCD" | "STRING" => true,
@@ -121,7 +155,7 @@ fn point(raw: &Value, block_item: bool) -> Result<PointDefinition<'_>, StoreErro
         fields,
         tag,
         length,
-        bit,
+        selector,
     })
 }
 
@@ -147,20 +181,24 @@ pub(super) fn validate(template: &Value) -> Result<(), StoreError> {
     }
 
     let mut tags = HashSet::new();
-    let mut point_addresses: HashMap<u32, (u64, HashSet<Option<BitPosition>>)> = HashMap::new();
+    let mut point_addresses: HashMap<u32, (u64, HashSet<Selector>)> = HashMap::new();
     for raw in array(&fields["points"], "单点", MAX_POINTS)? {
         let definition = point(raw, false)?;
         if !tags.insert(definition.tag) {
             return Err(invalid(format!("标签 {} 重复", definition.tag)));
         }
         let address = di(&definition.fields["di"], "单点 DI")?;
-        let (length, bits) = point_addresses
+        let (length, selectors) = point_addresses
             .entry(address)
             .or_insert_with(|| (definition.length, HashSet::new()));
-        let invalid_shared_di = !bits.is_empty()
-            && (*length != definition.length || definition.bit.is_none() || bits.contains(&None));
-        if invalid_shared_di || !bits.insert(definition.bit) {
-            return Err(invalid(format!("单点 DI {address:08X} 的长度或位位置冲突")));
+        let invalid_shared_di = !selectors.is_empty()
+            && (*length != definition.length
+                || definition.selector == Selector::Whole
+                || selectors.contains(&Selector::Whole));
+        if invalid_shared_di || !selectors.insert(definition.selector) {
+            return Err(invalid(format!(
+                "单点 DI {address:08X} 的长度、位位置或枚举条件冲突"
+            )));
         }
     }
 
@@ -197,4 +235,121 @@ pub(super) fn validate(template: &Value) -> Result<(), StoreError> {
         return Err(invalid("模板至少需要一个单点或数据块"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn template(points: Value) -> Value {
+        json!({
+            "schema_version": 1, "protocol": "DLT645", "protocol_variant": "PCD",
+            "name": "运行状态", "manufacturer": "", "models": [], "protocol_version": "",
+            "points": points, "blocks": []
+        })
+    }
+
+    fn state(tag: &str, mask: u16, value: u16) -> Value {
+        json!({
+            "tag": tag, "di": "02F10005", "data_len": 2, "data_type": "BOOL",
+            "access": "read", "enum_mask": mask, "enum_value": value
+        })
+    }
+
+    #[test]
+    fn solar_converter_exposes_nine_signals_and_keeps_the_control_separate() {
+        let solar: Value = serde_json::from_str(include_str!("pcd-solar-converter.json")).unwrap();
+        let points = solar["points"].as_array().unwrap();
+        let signals: HashMap<_, _> = points
+            .iter()
+            .filter(|point| point["di"] == "02F10005")
+            .map(|point| (point["tag"].as_str().unwrap(), point))
+            .collect();
+        assert_eq!(signals.len(), 9);
+        for (tag, value) in [
+            ("逆变器正常发电", 0),
+            ("逆变器出力受控", 1),
+            ("逆变器待机", 2),
+            ("逆变器停运", 3),
+            ("逆变器关机", 15),
+        ] {
+            assert_eq!(signals[tag]["enum_mask"], 15);
+            assert_eq!(signals[tag]["enum_value"], value);
+        }
+        for (tag, byte, bit) in [
+            ("转换器与逆变器通信在线", 0, 4),
+            ("逆变器故障", 0, 5),
+            ("外网远程运维", 0, 6),
+            ("停电", 1, 4),
+        ] {
+            assert_eq!(signals[tag]["byte_index"], byte);
+            assert_eq!(signals[tag]["bit_index"], bit);
+        }
+        let control = points.iter().find(|p| p["di"] == "06010701").unwrap();
+        assert_eq!(control["access"], "readwrite");
+        for di in [
+            "04000101", "04000102", "04000103", "04000118", "04000119", "04020102", "04050301",
+            "04080101", "04080102", "05300000",
+        ] {
+            assert!(!points.iter().any(|point| point["di"] == di));
+        }
+        let blocks = solar["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["block_di"], "0201FF00");
+        assert_eq!(blocks[1]["block_di"], "0202FF00");
+    }
+
+    #[test]
+    fn masked_states_and_bits_can_share_one_di() {
+        let mut points = json!([
+            state("正常发电", 15, 0),
+            state("关机", 15, 15),
+            state("整字匹配", 65535, 15),
+            {"tag": "在线", "di": "02f10005", "data_len": 2, "data_type": "BOOL",
+             "access": "read", "bit_index": 4}
+        ]);
+        validate(&template(points.clone())).unwrap();
+        for conflict in [
+            state("重复", 15, 0),
+            json!({"tag": "原始值", "di": "02F10005", "data_len": 2,
+                   "data_type": "UINT16", "access": "read"}),
+            json!({"tag": "长度冲突", "di": "02F10005", "data_len": 1,
+                   "data_type": "BOOL", "access": "read", "bit_index": 5}),
+        ] {
+            points[2] = conflict;
+            assert!(validate(&template(points.clone())).is_err());
+        }
+    }
+
+    #[test]
+    fn masked_state_requires_a_valid_pair_on_a_read_only_two_byte_bool_point() {
+        for (field, value) in [
+            ("enum_mask", json!(0)),
+            ("enum_mask", json!(65536)),
+            ("enum_value", json!(-1)),
+            ("enum_value", json!(2)),
+            ("byte_index", json!(0)),
+            ("bit_index", json!(0)),
+            ("data_len", json!(1)),
+            ("data_type", json!("UINT16")),
+            ("access", json!("readwrite")),
+        ] {
+            let mut point = state("状态", 5, 0);
+            point[field] = value;
+            assert!(validate(&template(json!([point]))).is_err(), "{field}");
+        }
+        for field in ["enum_mask", "enum_value"] {
+            let mut point = state("状态", 15, 0);
+            point.as_object_mut().unwrap().remove(field);
+            assert!(validate(&template(json!([point]))).is_err(), "{field}");
+        }
+        let mut item = state("状态", 15, 0);
+        item.as_object_mut().unwrap().remove("di");
+        let mut block = template(json!([]));
+        block["blocks"] = json!([{
+            "name": "测试块", "block_di": "02F1FF00", "block_data_len": 2, "items": [item]
+        }]);
+        assert!(validate(&block).is_err());
+    }
 }

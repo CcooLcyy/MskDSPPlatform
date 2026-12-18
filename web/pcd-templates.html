@@ -389,6 +389,17 @@
       }
     }
 
+    function clearBoolSelection(item) {
+      delete item.bit_index;
+      delete item.byte_index;
+      delete item.enum_mask;
+      delete item.enum_value;
+    }
+
+    function usesMaskedEnum(item) {
+      return item.enum_mask !== undefined || item.enum_value !== undefined;
+    }
+
     function createPointInspector(item, block, prefix) {
       const fields = make('div', undefined, 'properties');
       fields.hidden = true;
@@ -397,11 +408,48 @@
       }
       let byteIndex;
       if (item.data_type === 'BOOL' && item.access === 'read') {
-        byteIndex = bindField(`${prefix}字节索引`, item, 'byte_index', {type: 'number', min: 0, max: Math.max(0, (item.data_len ?? 1) - 1), optional: true});
-        fields.append(
-          labeled('字节索引', byteIndex),
-          labeled('位索引', bindField(`${prefix}位索引`, item, 'bit_index', {type: 'number', min: 0, max: 7, optional: true})),
-        );
+        if (!block) {
+          const mode = control(`${prefix}取值方式`, usesMaskedEnum(item) ? 'enum' : 'bit', value => {
+            clearBoolSelection(item);
+            item.data_len = value === 'enum' ? 2 : 1;
+            if (value === 'enum') {
+              item.enum_mask = 15;
+              item.enum_value = 0;
+            }
+            renderPointsAndBlocks();
+          }, {choices: [['bit', '普通布尔或按位读取'], ['enum', '掩码枚举（2 字节）']]});
+          const label = labeled('取值方式', mode);
+          label.className = 'wide';
+          fields.append(label);
+        }
+        if (!block && usesMaskedEnum(item)) {
+          function enumInput(label, key, min) {
+            const input = control(`${prefix}${label}`, item[key], number => {
+              item[key] = number ?? null;
+              validateEnum();
+            }, {type: 'number', min, max: 65535});
+            input.required = true;
+            return input;
+          }
+          const mask = enumInput('枚举掩码', 'enum_mask', 1);
+          const value = enumInput('枚举相等值', 'enum_value', 0);
+          function validateEnum() {
+            const outsideMask = item.enum_mask != null && (item.enum_value & ~item.enum_mask) !== 0;
+            value.setCustomValidity(outsideMask ? '枚举相等值包含掩码外的位' : '');
+          }
+          validateEnum();
+          fields.append(
+            labeled('枚举掩码', mask),
+            labeled('枚举相等值', value),
+            make('small', '使用十进制整数。状态字与掩码按位与后，等于指定值时遥信为真。', 'wide muted'),
+          );
+        } else {
+          byteIndex = bindField(`${prefix}字节索引`, item, 'byte_index', {type: 'number', min: 0, max: Math.max(0, (item.data_len ?? 1) - 1), optional: true});
+          fields.append(
+            labeled('字节索引', byteIndex),
+            labeled('位索引', bindField(`${prefix}位索引`, item, 'bit_index', {type: 'number', min: 0, max: 7, optional: true})),
+          );
+        }
       }
       if (block && item.data_type === 'STRING') {
         const trim = make('input');
@@ -446,25 +494,23 @@
         const cell = node => row.insertCell().append(node);
         cell(bindField(`${prefix}标签`, item, 'tag', {maxLength: 256}));
         if (!block) cell(bindField(`${prefix} DI`, item, 'di', {maxLength: 8, upper: true}));
-        cell(bindField(`${prefix}字节数`, item, 'data_len', {type: 'number', min: 1, max: 250}, () => {
+        const length = bindField(`${prefix}字节数`, item, 'data_len', {type: 'number', min: 1, max: 250}, () => {
           const byteIndex = inspectorPoints.get(item)?.byteIndex;
           if (byteIndex) byteIndex.max = String(Math.max(0, (item.data_len ?? 1) - 1));
           refreshLength?.();
-        }));
+        });
+        length.readOnly = usesMaskedEnum(item);
+        cell(length);
         cell(bindField(`${prefix}数据类型`, item, 'data_type', {choices: kinds.map(kind => [kind, kind])}, kind => {
-          if (kind !== 'BOOL') {
-            delete item.bit_index;
-            delete item.byte_index;
-          }
+          if (kind !== 'BOOL') clearBoolSelection(item);
           if (kind !== 'STRING') delete item.trim_right_space;
           if (fixedLength[kind]) item.data_len = fixedLength[kind];
           renderPointsAndBlocks();
         }));
         cell(block ? make('span', '只读') : bindField(`${prefix}访问属性`, item, 'access', {choices: access}, value => {
           if (item.data_type !== 'BOOL') return;
-          if (value !== 'read' && (item.bit_index !== undefined || item.byte_index !== undefined)) {
-            delete item.bit_index;
-            delete item.byte_index;
+          if (value !== 'read') {
+            clearBoolSelection(item);
             item.data_len = 1;
           }
           renderPointsAndBlocks();
