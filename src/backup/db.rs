@@ -1,0 +1,305 @@
+//! 复用设备库连接和事务，同一条授权读取同时约束设备、登录账号和模块访问权。
+use super::{
+    Actor, Backup, hex,
+    vault::{Staged, Vault},
+};
+use crate::remote::{
+    proto::{BackupList, BackupQuery, BackupRecord},
+    store::{DeviceStore, valid_service},
+};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use std::path::Path;
+use subtle::ConstantTimeEq;
+use tonic::Status;
+use zeroize::Zeroizing;
+
+pub(super) struct Identity {
+    pub(super) sn: String,
+    pub(super) name: String,
+    pub(super) verifier: Zeroizing<String>,
+}
+
+impl Identity {
+    pub(super) fn render(&self, mut record: BackupRecord) -> BackupRecord {
+        record.display_name.clone_from(&self.name);
+        record.device_sn.clone_from(&self.sn);
+        record
+    }
+}
+
+fn unavailable(_: rusqlite::Error) -> Status {
+    Status::unavailable("配置备份索引暂不可用")
+}
+
+pub(super) async fn run<T: Send + 'static>(
+    devices: &DeviceStore,
+    op: impl FnOnce(&mut Connection) -> Result<T, Status> + Send + 'static,
+) -> Result<T, Status> {
+    devices
+        .run(move |db| Ok(op(db)))
+        .await
+        .map_err(crate::remote::grpc::storage)?
+}
+
+pub(super) fn initialize(
+    db: &mut Connection,
+    root: &Path,
+    managed: Option<&Path>,
+) -> Result<Vault, Status> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(unavailable)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS config_backup_key(
+            id INTEGER PRIMARY KEY CHECK(id=1), verifier BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS config_backups(
+            seq INTEGER PRIMARY KEY, snapshot_id TEXT NOT NULL UNIQUE,
+            device_id TEXT NOT NULL, device_sn TEXT NOT NULL, display_name TEXT NOT NULL,
+            sha256 TEXT NOT NULL, byte_count INTEGER NOT NULL, section_count INTEGER NOT NULL,
+            schema_version INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+            via TEXT NOT NULL, actor TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS backups_by_device ON config_backups(device_id,seq DESC);",
+    )
+    .map_err(unavailable)?;
+    let key_sql = "SELECT verifier FROM config_backup_key WHERE id=1";
+    let expected: Option<Vec<u8>> = tx
+        .query_row(key_sql, [], |r| r.get(0))
+        .optional()
+        .map_err(unavailable)?;
+    let any_sql = "SELECT EXISTS(SELECT 1 FROM config_backups)
+                          OR EXISTS(SELECT 1 FROM device_backup_ids)";
+    let existing = tx.query_row(any_sql, [], |r| r.get::<_, bool>(0));
+    let existing = existing.map_err(unavailable)?;
+    if existing && (expected.is_none() || !root.join("backups").is_dir()) {
+        return Err(Status::unavailable("请恢复配置备份的密钥记录和密文目录"));
+    }
+    let vault = Vault::open(root, managed, expected.as_deref())?;
+    if expected.is_none() {
+        tx.execute(
+            "INSERT INTO config_backup_key(id,verifier) VALUES(1,?1)",
+            [vault.verifier()],
+        )
+        .map_err(unavailable)?;
+    }
+    tx.commit().map_err(unavailable)?;
+    Ok(vault)
+}
+
+fn denied() -> Status {
+    Status::permission_denied("设备不可用或缺少模块访问权限")
+}
+
+pub(super) fn access(db: &Connection, actor: &Actor, id: &str) -> Result<Identity, Status> {
+    if !valid_service(id) {
+        return Err(Status::invalid_argument("设备标识无效"));
+    }
+    if actor.direct && actor.id != id {
+        return Err(denied());
+    }
+    let identity = db
+        .query_row(
+            "SELECT COALESCE(n.device_sn,''),d.display_name,d.token_hash
+             FROM devices d LEFT JOIN device_nameplates n ON n.device_id=d.id
+             WHERE d.id=?1 AND d.enabled=1 AND (?2 OR EXISTS(
+               SELECT 1 FROM grants g WHERE g.device_id=d.id AND g.account_id=?3
+               AND g.confirmed=1 AND g.allow_grpc=1))",
+            params![id, actor.admin || actor.direct, actor.id],
+            |r| {
+                Ok(Identity {
+                    sn: r.get(0)?,
+                    name: r.get(1)?,
+                    verifier: Zeroizing::new(r.get(2)?),
+                })
+            },
+        )
+        .optional()
+        .map_err(unavailable)?
+        .ok_or_else(denied)?;
+    if !hex(&identity.verifier, 64) || (actor.direct && !actor.matches(&identity.verifier)) {
+        return Err(denied());
+    }
+    Ok(identity)
+}
+
+pub(super) fn source_sn(db: &Connection, actor: &Actor, id: &str) -> Result<String, Status> {
+    if actor.admin {
+        let archived = db
+            .query_row(
+                "SELECT COALESCE(n.device_sn,'') FROM device_backup_ids b
+                 LEFT JOIN device_nameplates n ON n.device_id=b.device_id WHERE b.device_id=?1
+                 AND NOT EXISTS(SELECT 1 FROM devices WHERE id=?1)",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        if let Some(sn) = archived {
+            return Ok(sn);
+        }
+    }
+    Ok(access(db, actor, id)?.sn)
+}
+
+const COLUMNS: &str = "b.snapshot_id,b.device_id,b.device_sn,b.display_name,b.sha256,
+    b.byte_count,b.section_count,b.schema_version,b.created_at_ms,b.via";
+
+fn record(row: &Row<'_>) -> rusqlite::Result<BackupRecord> {
+    Ok(BackupRecord {
+        snapshot_id: row.get(0)?,
+        device_id: row.get(1)?,
+        device_sn: row.get(2)?,
+        display_name: row.get(3)?,
+        sha256: row.get(4)?,
+        byte_count: row.get(5)?,
+        section_count: row.get(6)?,
+        schema_version: row.get(7)?,
+        created_at_ms: row.get(8)?,
+        via: row.get(9)?,
+        retired: false,
+    })
+}
+
+// 读取原始不可变的版本元数据供密文认证。补录、改名等展示转换仅在响应时进行。
+pub(super) fn lookup(
+    db: &Connection,
+    id: &str,
+    snapshot: Option<&str>,
+) -> Result<Option<BackupRecord>, Status> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM config_backups b WHERE b.device_id=?1
+         AND (?2 IS NULL OR b.snapshot_id=?2) ORDER BY b.seq DESC LIMIT 1"
+    );
+    db.query_row(&sql, params![id, snapshot], record)
+        .optional()
+        .map_err(unavailable)
+}
+
+pub(super) fn list(
+    db: &Connection,
+    actor: &Actor,
+    query: &BackupQuery,
+) -> Result<BackupList, Status> {
+    if !query.device_id.is_empty() {
+        source_sn(db, actor, &query.device_id)?;
+    }
+    if query.search.len() > 256 {
+        return Err(Status::invalid_argument("备份查询关键词过长"));
+    }
+    let limit = match query.limit {
+        0 => 50,
+        n => n.min(100),
+    };
+    let sql = format!(
+        "SELECT {COLUMNS},n.device_sn,d.display_name,d.id IS NULL
+         FROM config_backups b
+         LEFT JOIN devices d ON b.device_id=d.id
+         LEFT JOIN device_nameplates n ON b.device_id=n.device_id
+         WHERE (?1='' OR b.device_id=?1)
+           AND ((d.id IS NULL AND ?2) OR (d.enabled=1 AND (?2 OR EXISTS(
+              SELECT 1 FROM grants g WHERE g.device_id=b.device_id AND g.account_id=?3
+              AND g.confirmed=1 AND g.allow_grpc=1))))
+           AND (?4='' OR instr(lower(b.device_id),lower(?4))
+                OR instr(lower(n.device_sn),lower(?4))
+                OR instr(lower(COALESCE(d.display_name,b.display_name)),lower(?4)))
+         ORDER BY b.seq DESC LIMIT ?5 OFFSET ?6"
+    );
+    let mut stmt = db.prepare(&sql).map_err(unavailable)?;
+    let rows = stmt
+        .query_map(
+            params![
+                query.device_id,
+                actor.admin,
+                actor.id,
+                query.search.trim(),
+                limit + 1,
+                query.offset,
+            ],
+            |row| {
+                let mut item = record(row)?;
+                item.retired = row.get(12)?;
+                if let Some(sn) = row.get(10)? {
+                    item.device_sn = sn;
+                }
+                if let Some(name) = row.get(11)? {
+                    item.display_name = name;
+                }
+                Ok(item)
+            },
+        )
+        .map_err(unavailable)?;
+    let mut records = rows.collect::<Result<Vec<_>, _>>().map_err(unavailable)?;
+    let has_more = records.len() > limit as usize;
+    records.truncate(limit as usize);
+    Ok(BackupList { records, has_more })
+}
+
+impl Backup {
+    pub(super) async fn commit(
+        &self,
+        actor: Actor,
+        previous: Identity,
+        base: String,
+        record: BackupRecord,
+        staged: Staged,
+    ) -> Result<BackupRecord, Status> {
+        let vault = self.vault()?;
+        run(&self.devices, move |db| {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(unavailable)?;
+            let current = access(&tx, &actor, &record.device_id)?;
+            let old_key = previous.verifier.as_bytes();
+            let same_key = current.verifier.as_bytes().ct_eq(old_key);
+            let renamed = current.sn != previous.sn || current.name != previous.name;
+            if !bool::from(same_key) || renamed {
+                return Err(Status::aborted("设备登记或令牌已变更，请重新备份"));
+            }
+            let latest = lookup(&tx, &record.device_id, None)?;
+            if let Some(last) = &latest {
+                if last.sha256 == record.sha256 {
+                    vault.file(last)?;
+                    return Ok(current.render(last.clone()));
+                }
+            }
+            let head = latest.map(|v| v.snapshot_id).unwrap_or_default();
+            if head != base {
+                return Err(Status::aborted("备份版本已变化，请重新获取最新版本"));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO device_backup_ids(device_id) VALUES(?1)",
+                [&record.device_id],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "INSERT INTO config_backups(snapshot_id,device_id,device_sn,display_name,
+                 sha256,byte_count,section_count,schema_version,created_at_ms,via,actor)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![
+                    record.snapshot_id,
+                    record.device_id,
+                    record.device_sn,
+                    record.display_name,
+                    record.sha256,
+                    record.byte_count,
+                    record.section_count,
+                    record.schema_version,
+                    record.created_at_ms,
+                    record.via,
+                    actor.id,
+                ],
+            )
+            .map_err(unavailable)?;
+            tx.commit().map_err(unavailable)?;
+            staged.keep();
+            tracing::info!(
+                device_id = %record.device_id,
+                snapshot_id = %record.snapshot_id,
+                via = %record.via,
+                actor = %actor.id,
+                "设备配置备份已保存"
+            );
+            Ok(record)
+        })
+        .await
+    }
+}

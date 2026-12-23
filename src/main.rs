@@ -1,6 +1,7 @@
 mod account_http;
 mod accounts;
 mod auth;
+mod backup;
 mod build_info;
 mod client_auth;
 mod config;

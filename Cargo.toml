@@ -24,10 +24,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 toml = "0.8"
 tonic = "0.13"
 prost = "0.13"
+ring = "0.17.14"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
+tempfile = "3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1.9"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
@@ -38,4 +41,3 @@ tonic-build = "0.13"
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
-tempfile = "3"

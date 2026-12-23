@@ -24,6 +24,8 @@ pub enum StoreError {
     Conflict,
     #[error("设备铭牌编号已登记，不能重复使用")]
     SerialConflict,
+    #[error("该设备已有配置备份，请先补录设备编号并保存，再删除设备")]
+    BackupRegistrationRequired,
     #[error("设备凭据或访问授权无效")]
     Denied,
     #[error("设备存储暂不可用")]
@@ -254,7 +256,7 @@ impl DeviceStore {
         .await
         .map_err(storage)?
     }
-    async fn run<T: Send + 'static>(
+    pub(crate) async fn run<T: Send + 'static>(
         &self,
         op: impl FnOnce(&mut Connection) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
@@ -300,7 +302,8 @@ impl DeviceStore {
             let reserved: bool = tx
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM devices WHERE id=?1)
-                         OR EXISTS(SELECT 1 FROM device_nameplates WHERE device_id=?1)",
+                         OR EXISTS(SELECT 1 FROM device_nameplates WHERE device_id=?1)
+                         OR EXISTS(SELECT 1 FROM device_backup_ids WHERE device_id=?1)",
                     [&id],
                     |r| r.get(0),
                 )
@@ -478,14 +481,31 @@ impl DeviceStore {
     pub async fn delete(&self, id: &str) -> Result<(), StoreError> {
         let id = id.to_owned();
         self.run(move |db| {
-            if db
+            // 首次备份与删除必须串行，防止归档后再也无法补录恢复所需的铭牌。
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let needs_registration: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM devices d
+                     JOIN device_backup_ids b ON b.device_id=d.id
+                     LEFT JOIN device_nameplates n ON n.device_id=d.id
+                     WHERE d.id=?1 AND n.device_id IS NULL)",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?;
+            if needs_registration {
+                return Err(StoreError::BackupRegistrationRequired);
+            }
+            if tx
                 .execute("DELETE FROM devices WHERE id=?1", [id])
                 .map_err(storage)?
                 == 0
             {
                 return Err(StoreError::NotFound);
             }
-            Ok(())
+            tx.commit().map_err(storage)
         })
         .await
     }

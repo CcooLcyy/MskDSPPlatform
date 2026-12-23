@@ -301,7 +301,15 @@ async function copyText(value){
   catch{throw new Error('复制失败，请手动选择并复制。');}
   finally{field.value='';field.remove();if(previous!==document.body)focusControl(previous);}
 }
-async function api(path,method='GET',value){const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:method==='GET'?{}:{'Content-Type':'application/json','X-MskDSP-Action':'device'},...(value===undefined?{}:{body:JSON.stringify(value)})});if(response.status===401){leaving=true;clearCredential();location.assign('/login');throw new Error('管理员登录已失效');}if(!response.ok){let error;try{error=await response.json();}catch{}throw new Error(error?.error||'设备操作失败');}return response.status===204?null:response.json();}
+async function api(path,method='GET',value){
+  const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:method==='GET'?{}:{'Content-Type':'application/json','X-MskDSP-Action':'device'},...(value===undefined?{}:{body:JSON.stringify(value)})});
+  if(response.status===401){leaving=true;clearCredential();location.assign('/login');throw new Error('管理员登录已失效');}
+  if(!response.ok){
+    let error;try{error=await response.json();}catch{}
+    throw Object.assign(new Error(error?.error||'设备操作失败'),{status:response.status});
+  }
+  return response.status===204?null:response.json();
+}
 async function loadRegionCatalog(){
   if(regionCatalog)return;
   try{regionCatalog=await api(regionEndpoint);}catch{regionCatalog=null;}
@@ -682,7 +690,11 @@ $('rotate').addEventListener('click',()=>operation(async()=>{if(!selected||!conf
 $('delete').addEventListener('click',()=>operation(async()=>{
   if(!selected||!confirm(`${hasDraft()?'设备设置有未保存的修改。':''}删除设备会撤销所有权限并断开远程会话。已登记的设备编号将保留且不可复用。确定删除？`))return;
   const id=selected.device_id;
-  await api(`/api/v1/devices/${encodeURIComponent(id)}`,'DELETE');
+  try{await api(`/api/v1/devices/${encodeURIComponent(id)}`,'DELETE');}
+  catch(error){
+    if(error.status===409&&!selected.device_sn){showEditorSection('info');focusControl($('edit-sn'));}
+    throw error;
+  }
   updateDevices(devices.filter(device=>device.device_id!==id));closeEditor();
   await reload();message('设备已删除。');
 }));

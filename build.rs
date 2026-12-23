@@ -1,6 +1,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=proto/platform/v1/agent.proto");
     println!("cargo:rerun-if-changed=platform-proto/platform/v1/remote.proto");
+    println!("cargo:rerun-if-changed=platform-proto/platform/v1/backup.proto");
     println!("cargo:rerun-if-changed=platform-proto/platform/v1/software.proto");
 
     println!("cargo:rerun-if-changed=platform-proto/platform/v1/templates.proto");
@@ -12,6 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &[
                 "proto/platform/v1/agent.proto",
                 "platform-proto/platform/v1/remote.proto",
+                "platform-proto/platform/v1/backup.proto",
                 "platform-proto/platform/v1/software.proto",
                 "platform-proto/platform/v1/templates.proto",
             ],

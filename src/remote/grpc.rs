@@ -65,14 +65,14 @@ impl RemoteService {
         first(input).await
     }
 }
-fn storage(error: StoreError) -> Status {
+pub(crate) fn storage(error: StoreError) -> Status {
     match error {
         StoreError::Storage => Status::unavailable("设备存储暂不可用"),
         StoreError::Invalid(message) => Status::invalid_argument(message),
         _ => Status::permission_denied("设备凭据或访问授权无效"),
     }
 }
-fn client(error: ClientAuthError) -> Status {
+pub(crate) fn client(error: ClientAuthError) -> Status {
     match error {
         ClientAuthError::Storage => Status::unavailable("账号存储暂不可用"),
         _ => Status::unauthenticated("上位机登录状态无效"),
@@ -86,7 +86,7 @@ fn device_heartbeat_timeout(id: &str) -> Status {
     );
     Status::deadline_exceeded("设备心跳超时")
 }
-fn bearer<T>(request: &Request<T>) -> Result<String, &'static str> {
+pub(crate) fn bearer<T>(request: &Request<T>) -> Result<String, &'static str> {
     let values: Vec<_> = request.metadata().get_all("authorization").iter().collect();
     if values.len() != 1 {
         return Err("必须提供唯一的访问凭据");

@@ -33,6 +33,7 @@ class PlatformProtoTests(unittest.TestCase):
                 protocol.parent.mkdir(parents=True)
                 protocol.write_text('syntax = "proto3";', encoding="utf-8")
                 protocol.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
+                protocol.with_name("backup.proto").write_text('syntax = "proto3";', encoding="utf-8")
 
             with patch.dict(os.environ, {"PLATFORM_PROTO_READ_TOKEN": "secret-value"}, clear=True), patch.object(module.subprocess, "run", side_effect=run):
                 module.initialize(root)
@@ -52,6 +53,7 @@ class PlatformProtoTests(unittest.TestCase):
             protocol.parent.mkdir(parents=True)
             protocol.write_text('syntax = "proto3";', encoding="utf-8")
             protocol.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
+            protocol.with_name("backup.proto").write_text('syntax = "proto3";', encoding="utf-8")
             with patch.dict(os.environ, {}, clear=True), patch.object(module.subprocess, "run") as run:
                 module.initialize(root)
             self.assertEqual(run.call_count, 2)
@@ -67,7 +69,7 @@ class PlatformProtoTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "缺少软件仓库协议"):
                 module.initialize(Path(directory))
 
-    def test_software_only_checkout_rejects_missing_template_catalog_protocol(self):
+    def test_incomplete_checkout_rejects_missing_template_or_backup_protocol(self):
         spec = importlib.util.spec_from_file_location("init_platform_proto", ROOT / "script/init_platform_proto.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -77,6 +79,9 @@ class PlatformProtoTests(unittest.TestCase):
             software.parent.mkdir(parents=True)
             software.write_text('syntax = "proto3";', encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "点表目录协议"):
+                module.initialize(root)
+            software.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "配置备份协议"):
                 module.initialize(root)
 
 

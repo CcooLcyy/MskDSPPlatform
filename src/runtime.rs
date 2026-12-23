@@ -91,6 +91,13 @@ impl PlatformRuntime {
         )
         .await
         .context("初始化设备存储失败")?;
+        let backup = crate::backup::Backup::open(
+            &data_root,
+            std::env::var_os("MSKDSP_BACKUP_MASTER_KEY_FILE").map(std::path::PathBuf::from),
+            devices.clone(),
+            client_auth.clone(),
+        )
+        .await;
         let remote_hub = crate::remote::hub::Hub::default();
         let remote = crate::remote::grpc::RemoteService::new(
             devices.clone(),
@@ -183,6 +190,7 @@ impl PlatformRuntime {
             Server::builder()
                 .add_service(AgentServiceServer::new(grpc_service))
                 .add_service(template_catalog.server())
+                .add_service(backup.server())
                 .add_service(crate::remote::proto::device_access_service_server::DeviceAccessServiceServer::new(remote.clone()).max_decoding_message_size(128 * 1024))
                 .add_service(crate::remote::proto::remote_access_service_server::RemoteAccessServiceServer::new(remote).max_decoding_message_size(128 * 1024))
                 .add_service(

@@ -95,6 +95,7 @@ const document = {
 };
 const navigator = {clipboard: {writeText: async value => {copied.push(value);}}};
 let records = [], accountRecords = [], grantRecords = [];
+let hasConfigBackup = false;
 const created = {device_id: 'device-1234567890abcdef1234567890abcdef', device_sn: '000012345678', display_name: '一号网关<img onerror=alert(1)>', token: 'first-token', enabled: true};
 const regionCatalog = {'广东省': {'深圳市': ['南山区', '福田区'], '东莞市': []}, '浙江省': {'杭州市': ['余杭区']}};
 const response = (body, status = 200) => ({ok: status < 400, status, json: async () => body});
@@ -137,6 +138,8 @@ const fetch = async (url, options) => {
     records = [updated]; return response(updated);
   }
   if (url === `/api/v1/devices/${created.device_id}` && options.method === 'DELETE') {
+    if (hasConfigBackup && !records[0].device_sn)
+      return response({error:'该设备已有配置备份，请先补录设备编号并保存，再删除设备'}, 409);
     records = []; return response(null, 204);
   }
   throw Error(`未预期请求 ${url}`);
@@ -712,6 +715,25 @@ await save();
 assert.equal(element('editor-info').hidden, false);
 assert.equal(document.activeElement, element('display-name'));
 assert.equal(calls.filter(call => call.options.method === 'PUT').length, 0);
+''')
+
+    # 已有备份的旧设备须先登记编号，管理员补录并保存后可继续删除。
+    def test_legacy_device_with_backup_must_register_before_deletion(self):
+        self.run_scenario(r'''
+records = [{device_id:created.device_id,display_name:'旧设备',device_sn:'',enabled:true}];
+hasConfigBackup = true;
+await click('refresh'); await clickRow(0, 'manage-device');
+element('edit-sn').value = '0012';
+await click('editor-access-tab'); await click('delete');
+assert.equal(element('editor').hidden, false);
+assert.equal(element('editor-info').hidden, false);
+assert.equal(document.activeElement, element('edit-sn'));
+assert.match(element('editor-message').textContent, /已有配置备份.*先补录设备编号/);
+assert.equal(element('edit-sn').value, '0012');
+assert.equal(records[0].device_sn, '');
+await save(); await click('delete');
+assert.equal(records.length, 0);
+assert.equal(element('editor').hidden, true);
 ''')
 
     # 保存失败在详情中反馈并保留草稿，保存成功后继续管理当前设备。

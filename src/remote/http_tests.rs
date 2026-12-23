@@ -316,6 +316,15 @@ async fn device_sn_is_required_unique_and_can_be_backfilled_without_changing_ide
     let legacy = "/api/v1/devices/legacy";
     let detail = call(&app, "GET", legacy, &cookie, "", Value::Null).await;
     assert_eq!(json_body(detail).await["device_sn"], "");
+    db.execute("INSERT INTO device_backup_ids VALUES('legacy')", [])
+        .unwrap();
+    let blocked = call(&app, "DELETE", legacy, &cookie, "device", Value::Null).await;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+    let reason = json_body(blocked).await;
+    assert_eq!(
+        reason["error"],
+        "该设备已有配置备份，请先补录设备编号并保存，再删除设备"
+    );
     let unchanged = call(
         &app,
         "PUT",
@@ -387,6 +396,8 @@ async fn device_sn_is_required_unique_and_can_be_backfilled_without_changing_ide
     )
     .await;
     assert_eq!(corrected.status(), StatusCode::CREATED);
+    let deleted = call(&app, "DELETE", legacy, &cookie, "device", Value::Null).await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 }
 
 // 创建设备不自动授权已有账号；旧设备明确授权、禁用状态和后建账号不受影响。

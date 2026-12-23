@@ -15,6 +15,11 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<(), StoreError> {
          BEFORE INSERT ON devices
          WHEN EXISTS(SELECT 1 FROM device_nameplates WHERE device_id=NEW.id)
          BEGIN SELECT RAISE(ABORT,'设备标识已登记，不能重复使用'); END;
+         CREATE TABLE IF NOT EXISTS device_backup_ids(device_id TEXT PRIMARY KEY NOT NULL);
+         CREATE TRIGGER IF NOT EXISTS protect_backed_up_device_id
+         BEFORE INSERT ON devices
+         WHEN EXISTS(SELECT 1 FROM device_backup_ids WHERE device_id=NEW.id)
+         BEGIN SELECT RAISE(ABORT,'已有配置备份，不能重复使用设备标识'); END;
          CREATE TABLE IF NOT EXISTS device_sn_audit(
             id INTEGER PRIMARY KEY,
             device_id TEXT NOT NULL REFERENCES device_nameplates(device_id),

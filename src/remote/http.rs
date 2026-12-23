@@ -86,7 +86,9 @@ impl IntoResponse for StoreError {
         let code = match self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict | Self::SerialConflict => StatusCode::CONFLICT,
+            Self::Conflict | Self::SerialConflict | Self::BackupRegistrationRequired => {
+                StatusCode::CONFLICT
+            }
             Self::Denied => StatusCode::FORBIDDEN,
             Self::Storage => StatusCode::SERVICE_UNAVAILABLE,
         };
