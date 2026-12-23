@@ -132,7 +132,17 @@ async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
     }
 
     let devices_path = "/api/v1/devices";
-    let device_input = json!({"display_name": "现场新增设备"});
+    let missing = call(
+        &app,
+        "POST",
+        devices_path,
+        &operator_cookie,
+        "device",
+        json!({"display_name": "现场新增设备"}),
+    )
+    .await;
+    assert!(missing.status().is_client_error());
+    let device_input = json!({"display_name": "现场新增设备", "device_sn": "  0001A  "});
     let created = call(
         &app,
         "POST",
@@ -145,6 +155,7 @@ async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let created = json_body(created).await;
     assert_eq!(created["enabled"], true);
+    assert_eq!(created["device_sn"], "0001A");
     let device_id = created["device_id"].as_str().unwrap();
     let token = created["token"].as_str().unwrap();
     assert_eq!(
@@ -158,12 +169,14 @@ async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
     assert_eq!(detail.status(), StatusCode::OK);
     let detail = json_body(detail).await;
     assert_eq!(detail["device_id"], device_id);
+    assert_eq!(detail["device_sn"], "0001A");
     assert_eq!(detail["enabled"], true);
     assert!(detail.get("token").is_none());
     let listed = call(&app, "GET", devices_path, &root_cookie, "", Value::Null).await;
     assert_eq!(listed.status(), StatusCode::OK);
     let listed = json_body(listed).await;
     assert_eq!(listed[0]["device_id"], device_id);
+    assert_eq!(listed[0]["device_sn"], "0001A");
     assert_eq!(listed[0]["enabled"], true);
 
     let remove_permission = json!({
@@ -174,6 +187,12 @@ async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
     for (method, path, action, input) in [
         ("GET", devices_path, "", Value::Null),
         ("GET", device_path.as_str(), "", Value::Null),
+        (
+            "PUT",
+            device_path.as_str(),
+            "device",
+            json!({"display_name":"现场新增设备","device_sn":"0002","enabled":true}),
+        ),
         ("POST", token_path.as_str(), "device", Value::Null),
         ("GET", web_accounts_path, "", Value::Null),
         ("POST", web_accounts_path, "web-account", account_input),
@@ -245,6 +264,131 @@ async fn web_operator_can_create_enabled_device_until_permission_is_removed() {
     assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
 }
 
+// 首次登记按 UTF-8 字节校验，在其他设备补录或纠正时同样不能占用已登记的编号。
+#[tokio::test]
+async fn device_sn_is_required_unique_and_can_be_backfilled_without_changing_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("devices.sqlite3");
+    let store = DeviceStore::open(path.clone()).await.unwrap();
+    let accounts = AccountStore::open(dir.path().join("accounts.sqlite3"))
+        .await
+        .unwrap();
+    let (app, cookie) = admin_app(store.clone(), accounts).await;
+    let devices = "/api/v1/devices";
+    for input in [
+        json!({"display_name":"设备"}),
+        json!({"display_name":"设备","device_sn":null}),
+        json!({"display_name":"设备","device_sn":1}),
+        json!({"display_name":"设备","device_sn":"　 "}),
+        json!({"display_name":"设备","device_sn":"0\n01"}),
+        json!({"display_name":"设备","device_sn":"测".repeat(43)}),
+    ] {
+        let invalid = call(&app, "POST", devices, &cookie, "device", input).await;
+        assert!(invalid.status().is_client_error());
+    }
+    assert!(store.list().await.unwrap().is_empty());
+    let sn = format!("00{}", "测".repeat(42));
+    let registered = json!({"display_name":"设备","device_sn":format!(" {sn} ")});
+    let created = call(&app, "POST", devices, &cookie, "device", registered).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json_body(created).await;
+    assert_eq!(created["device_sn"], sn);
+    let conflict = call(
+        &app,
+        "POST",
+        devices,
+        &cookie,
+        "device",
+        json!({"display_name":"同号设备","device_sn":sn}),
+    )
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    let reason = json_body(conflict).await;
+    assert_eq!(reason["error"], "设备铭牌编号已登记，不能重复使用");
+    assert_eq!(store.list().await.unwrap().len(), 1);
+
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "INSERT INTO devices VALUES('legacy','存量设备',1,'legacy-token-hash',1);
+         INSERT INTO grants VALUES('legacy','existing',1,0,1);",
+    )
+    .unwrap();
+    let legacy = "/api/v1/devices/legacy";
+    let detail = call(&app, "GET", legacy, &cookie, "", Value::Null).await;
+    assert_eq!(json_body(detail).await["device_sn"], "");
+    let unchanged = call(
+        &app,
+        "PUT",
+        legacy,
+        &cookie,
+        "device",
+        json!({"display_name":"存量设备","enabled":true}),
+    )
+    .await;
+    assert_eq!(unchanged.status(), StatusCode::OK);
+    assert_eq!(json_body(unchanged).await["device_sn"], "");
+    let rotated = call(
+        &app,
+        "POST",
+        "/api/v1/devices/legacy/token",
+        &cookie,
+        "device",
+        Value::Null,
+    )
+    .await;
+    let rotated = json_body(rotated).await;
+    assert_eq!(rotated["device_sn"], "");
+    let token = rotated["token"].as_str().unwrap();
+    for value in [" 001 ", "002"] {
+        let update = json!({"display_name":"存量设备","enabled":true,"device_sn":value});
+        let saved = call(&app, "PUT", legacy, &cookie, "device", update).await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        let saved = json_body(saved).await;
+        assert_eq!(saved["device_sn"], value.trim());
+        assert_eq!(saved["device_id"], "legacy");
+        assert!(saved.get("token").is_none());
+        let identity = store.authenticate(token).await.unwrap();
+        assert_eq!(identity.device_sn, value.trim());
+        let authorized = store.for_account("existing").await.unwrap();
+        assert_eq!(authorized[0].0.device_sn, value.trim());
+        assert!(authorized[0].1.allow_grpc);
+        assert!(!authorized[0].1.allow_ssh);
+    }
+    let conflict = call(
+        &app,
+        "PUT",
+        legacy,
+        &cookie,
+        "device",
+        json!({"display_name":"冲突","enabled":false,"device_sn":sn,"grants":[]}),
+    )
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    let unchanged = store.authenticate(token).await.unwrap();
+    assert_eq!(unchanged.display_name, "存量设备");
+    assert_eq!(unchanged.device_sn, "002");
+    assert_eq!(store.for_account("existing").await.unwrap().len(), 1);
+    let audit_count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM device_sn_audit WHERE device_id='legacy' AND actor='root'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audit_count, 2);
+    // 纠错释放误填的编号，只有注销时实际登记的编号需要永久保留。
+    let corrected = call(
+        &app,
+        "POST",
+        devices,
+        &cookie,
+        "device",
+        json!({"display_name":"正确设备","device_sn":"001"}),
+    )
+    .await;
+    assert_eq!(corrected.status(), StatusCode::CREATED);
+}
+
 // 创建设备不自动授权已有账号；旧设备明确授权、禁用状态和后建账号不受影响。
 #[tokio::test]
 async fn device_creation_keeps_existing_accounts_ungranted_without_changing_other_permissions() {
@@ -290,10 +434,12 @@ async fn device_creation_keeps_existing_accounts_ungranted_without_changing_othe
         .create(
             NewDevice {
                 device_id: "old-device".into(),
+                device_sn: "SN-old-device".into(),
                 display_name: "原有设备".into(),
                 region: None,
             },
             custom_grants.clone(),
+            "root",
         )
         .await
         .unwrap();
@@ -301,10 +447,12 @@ async fn device_creation_keeps_existing_accounts_ungranted_without_changing_othe
         .create(
             NewDevice {
                 device_id: "old-ungranted-device".into(),
+                device_sn: "SN-old-ungranted-device".into(),
                 display_name: "原有未授权设备".into(),
                 region: None,
             },
             vec![],
+            "root",
         )
         .await
         .unwrap();
@@ -315,7 +463,7 @@ async fn device_creation_keeps_existing_accounts_ungranted_without_changing_othe
         "/api/v1/devices",
         &cookie,
         "device",
-        json!({"display_name":"研发测试"}),
+        json!({"display_name":"研发测试","device_sn":"SN-lab"}),
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -397,7 +545,7 @@ async fn device_creation_without_accounts_keeps_empty_grants() {
         "/api/v1/devices",
         &cookie,
         "device",
-        json!({"device_id":"first-device","display_name":"首台设备"}),
+        json!({"device_id":"first-device","display_name":"首台设备","device_sn":"SN-1"}),
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -456,7 +604,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
             "/api/v1/devices",
             &cookie,
             "",
-            json!({"device_id":"field","display_name":"现场"})
+            json!({"device_id":"field","display_name":"现场","device_sn":"SN-1"})
         )
         .await
         .status(),
@@ -468,7 +616,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
         "/api/v1/devices",
         &cookie,
         "device",
-        json!({"display_name":"现场"}),
+        json!({"display_name":"现场","device_sn":"SN-1"}),
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -517,6 +665,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
     let rotated =
         json_body(call(&app, "POST", &token_path, &cookie, "device", json!(null)).await).await;
     assert_eq!(rotated["device_id"], id);
+    assert_eq!(rotated["device_sn"], "SN-1");
     assert!(store.authenticate(token).await.is_err());
     assert!(
         store
@@ -539,7 +688,7 @@ async fn device_management_is_admin_only_and_token_is_not_listed() {
         "/api/v1/devices",
         &cookie,
         "device",
-        json!({"device_id":"field","display_name":"已有接口"}),
+        json!({"device_id":"field","display_name":"已有接口","device_sn":"SN-2"}),
     )
     .await;
     assert_eq!(legacy.status(), StatusCode::CREATED);
@@ -573,10 +722,12 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         .create(
             NewDevice {
                 device_id: "field".into(),
+                device_sn: "SN-field".into(),
                 display_name: "原设备".into(),
                 region: None,
             },
             vec![original.clone()],
+            "root",
         )
         .await
         .unwrap();
@@ -584,6 +735,9 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
     let path = "/api/v1/devices/field";
     let region = json!({"province":"浙江省","city":"杭州市","district":"余杭区"});
     for input in [
+        json!({"display_name":"新设备","enabled":false,"device_sn":null}),
+        json!({"display_name":"新设备","enabled":false,"device_sn":"   "}),
+        json!({"display_name":"新设备","enabled":false,"device_sn":23}),
         json!({"display_name":"新设备","enabled":false,"grants":[{"account_id":"missing","allow_grpc":true,"allow_ssh":true}]}),
         json!({"display_name":"新设备","enabled":false,"grants":[original.clone(),original.clone()]}),
         json!({"display_name":" ","enabled":false,"grants":[]}),
@@ -594,6 +748,7 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         assert!(response.status().is_client_error());
         let device = store.get("field").await.unwrap();
         assert_eq!(device.display_name, "原设备");
+        assert_eq!(device.device_sn, "SN-field");
         assert!(device.enabled);
         assert!(device.region.is_none());
         assert_eq!(
@@ -608,12 +763,16 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
         path,
         &cookie,
         "device",
-        json!({"display_name":"统一保存","enabled":false,"grants":replacement,"region":region}),
+        json!({
+            "display_name":"统一保存","device_sn":"  000998  ","enabled":false,
+            "grants":replacement,"region":region
+        }),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let saved = json_body(response).await;
     assert_eq!(saved["display_name"], "统一保存");
+    assert_eq!(saved["device_sn"], "000998");
     assert_eq!(saved["enabled"], false);
     assert_eq!(saved["region"], region);
     assert_eq!(json!(store.grants("field").await.unwrap()), replacement);
@@ -632,7 +791,9 @@ async fn unified_device_update_validates_and_preserves_legacy_requests() {
     );
     let detail = call(&app, "GET", path, &cookie, "", json!(null)).await;
     assert_eq!(detail.status(), StatusCode::OK);
-    assert_eq!(json_body(detail).await["region"], region);
+    let detail = json_body(detail).await;
+    assert_eq!(detail["region"], region);
+    assert_eq!(detail["device_sn"], "000998");
     assert_eq!(json!(store.grants("field").await.unwrap()), replacement);
     assert_eq!(
         call(
@@ -701,7 +862,7 @@ async fn batch_regions_check_permissions_and_commit_all_devices_together() {
             "/api/v1/devices",
             &cookie,
             "device",
-            json!({"device_id":id,"display_name":id,"region":region}),
+            json!({"device_id":id,"display_name":id,"device_sn":format!("SN-{id}"),"region":region}),
         )
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);

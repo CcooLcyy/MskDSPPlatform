@@ -9,7 +9,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Clone)]
 struct DeviceState {
     http: HttpState,
@@ -86,7 +86,7 @@ impl IntoResponse for StoreError {
         let code = match self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict => StatusCode::CONFLICT,
+            Self::Conflict | Self::SerialConflict => StatusCode::CONFLICT,
             Self::Denied => StatusCode::FORBIDDEN,
             Self::Storage => StatusCode::SERVICE_UNAVAILABLE,
         };
@@ -214,7 +214,7 @@ async fn create(
         input.device_id = new_device_id();
     }
     // 普通账号必须逐台明确授权，管理员通过角色自动获得设备访问权限。
-    match state.store.create(input, vec![]).await {
+    match state.store.create(input, vec![], &user.username).await {
         Ok(created) => {
             tracing::info!(actor=%user.username,device_id=%created.device.device_id,"已创建设备，普通账号授权默认为空");
             (StatusCode::CREATED, Json(created)).into_response()
@@ -222,9 +222,16 @@ async fn create(
         Err(e) => e.into_response(),
     }
 }
+// 省略字段保留原值，显式 null 和数字均不能用来清空或改写铭牌。
+fn present_sn<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeviceUpdateInput {
+    #[serde(default, deserialize_with = "present_sn")]
+    device_sn: Option<String>,
     display_name: String,
     enabled: bool,
     #[serde(default)]
@@ -252,18 +259,20 @@ async fn update(
     }
     let enabled = input.enabled;
     let settings = DeviceUpdate {
+        device_sn: input.device_sn,
         display_name: input.display_name,
         enabled,
         region: input.region,
     };
+    let actor = state.http.auth.username();
     let result = match input.grants {
         Some(grants) => {
             state
                 .store
-                .update_with_grants(&id, settings, Some(grants))
+                .update_with_grants(&id, settings, Some(grants), actor)
                 .await
         }
-        None => state.store.update(&id, settings).await,
+        None => state.store.update(&id, settings, actor).await,
     };
     match result {
         Ok(device) => {

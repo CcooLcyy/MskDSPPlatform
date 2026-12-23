@@ -46,6 +46,7 @@
     .create-page .panel-body { display: grid; gap: 16px; }
     .create-page .panel-body p { margin: 0; }
     #message { margin-bottom: 16px; overflow-wrap: anywhere; }
+    #created-device { overflow-wrap: anywhere; font-weight: 500; }
     .device-fields { display: grid; gap: 18px; }
     .device-fields .actions { justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--border); }
     .region-pickers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
@@ -72,6 +73,7 @@
       <form id="create-form" class="panel panel-body">
         <fieldset id="device-fields" class="device-fields" disabled>
           <label for="create-name">设备名称<input id="create-name" name="display_name" required maxlength="128"></label>
+          <label for="create-sn">设备编号<input id="create-sn" type="text" name="device_sn" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填写铭牌 No. 后的编号，保留前导零"></label>
           <fieldset class="region-fields">
             <legend>归属地区（可选）</legend>
             <div class="region-pickers">
@@ -87,6 +89,7 @@
       <section id="credential-panel" class="panel" aria-labelledby="credential-title" hidden>
         <div class="panel-heading"><h2 id="credential-title" tabindex="-1">设备已创建</h2></div>
         <div class="panel-body">
+          <p id="created-device"></p>
           <p class="hint">接入令牌仅显示一次，请复制并妥善保存设备 ID 和令牌。</p>
           <div>
             <label for="credential-id">设备 ID</label>
@@ -129,6 +132,7 @@ function showToken(visible) {
 }
 
 function clearCredential() {
+  element('created-device').textContent = '';
   credentialId.value = '';
   credentialToken.value = '';
   showToken(false);
@@ -242,11 +246,16 @@ form.addEventListener('submit', event => {
     message();
     const displayName = name.value.trim();
     if (!displayName) throw new Error('请填写设备名称。');
-    const data = {display_name:displayName};
+    const sn = element('create-sn').value.trim();
+    if (!sn) throw new Error('请填写设备编号。');
+    if (/\p{Cc}/u.test(sn) || new TextEncoder().encode(sn).length > 128)
+      throw new Error('设备编号不能超过 128 个 UTF-8 字节，且不能包含控制字符。');
+    const data = {display_name:displayName, device_sn:sn};
     if (province.value) data.region = {
       province:province.value, city:city.value, district:district.value || null,
     };
     const created = await request('/api/v1/devices', {method:'POST', action:'device', body:data});
+    element('created-device').textContent = `${created.display_name} · 设备编号 ${created.device_sn}`;
     credentialId.value = created.device_id;
     credentialToken.value = created.token;
     form.hidden = true;

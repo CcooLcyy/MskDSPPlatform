@@ -141,10 +141,12 @@ impl Fixture {
             .create(
                 NewDevice {
                     device_id: "field".into(),
+                    device_sn: "SN-field".into(),
                     display_name: "现场".into(),
                     region: None,
                 },
                 vec![],
+                "root",
             )
             .await
             .unwrap();
@@ -383,10 +385,12 @@ async fn device_listing_offline_and_service_permissions() {
         .create(
             NewDevice {
                 device_id: "unassigned".into(),
+                device_sn: "SN-unassigned".into(),
                 display_name: "其他账号的设备".into(),
                 region: None,
             },
             vec![],
+            "root",
         )
         .await
         .unwrap();
@@ -398,6 +402,7 @@ async fn device_listing_offline_and_service_permissions() {
         .into_inner();
     assert_eq!(list.devices.len(), 1);
     assert_eq!(list.devices[0].device_id, "field");
+    assert_eq!(list.devices[0].device_sn, "SN-field");
     assert!(!list.devices.remove(0).online);
     let (tx, rx) = mpsc::channel(1);
     tx.send(frame(tunnel_frame::Payload::Open(TunnelOpen {
@@ -526,10 +531,12 @@ async fn admin_role_sees_all_enabled_devices_and_opens_services_without_grants()
             .create(
                 NewDevice {
                     device_id: id.into(),
+                    device_sn: format!("SN-{id}"),
                     display_name: id.into(),
                     region: None,
                 },
                 vec![],
+                "root",
             )
             .await
             .unwrap();
@@ -538,10 +545,12 @@ async fn admin_role_sees_all_enabled_devices_and_opens_services_without_grants()
         .update(
             "disabled",
             DeviceUpdate {
+                device_sn: None,
                 display_name: "停用设备".into(),
                 enabled: false,
                 region: RegionUpdate::Keep,
             },
+            "root",
         )
         .await
         .unwrap();
@@ -561,6 +570,7 @@ async fn admin_role_sees_all_enabled_devices_and_opens_services_without_grants()
         .iter()
         .find(|d| d.device_id == "field")
         .unwrap();
+    assert_eq!(field.device_sn, "SN-field");
     assert_eq!(field.services, ["ModuleManager", "ssh"]);
     for service in ["ssh", "ModuleManager"] {
         let (upper_tx, mut upper) = f.open_service(service).await;
@@ -917,10 +927,12 @@ async fn revocation_and_cancellation_release_sessions() {
         .update(
             "field",
             DeviceUpdate {
+                device_sn: None,
                 display_name: "现场".into(),
                 enabled: false,
                 region: RegionUpdate::Keep,
             },
+            "root",
         )
         .await
         .unwrap();

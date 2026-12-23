@@ -290,6 +290,7 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                 .unwrap_or_default();
             devices.push(Device {
                 device_id: record.device_id,
+                device_sn: record.device_sn,
                 display_name: record.display_name,
                 online: live.is_some(),
                 allow_grpc: grant.allow_grpc,

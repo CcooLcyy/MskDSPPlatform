@@ -25,7 +25,8 @@ class AccountApiTests(unittest.TestCase):
         self.assertEqual(status, 201, raw)
         account = json.loads(raw)
         path = "/api/v1/accounts/" + account["id"]
-        status, raw, _ = self.request("POST", "/api/v1/devices", {"display_name": "删除账号回归设备"}, device_action)
+        status, raw, _ = self.request("POST", "/api/v1/devices",
+                                     {"display_name": "删除账号回归设备", "device_sn": "000001"}, device_action)
         self.assertEqual(status, 201, raw)
         device_path = "/api/v1/devices/" + json.loads(raw)["device_id"]
         grants = [{"account_id": account["id"], "allow_grpc": True, "allow_ssh": True}]
@@ -72,24 +73,31 @@ class AccountApiTests(unittest.TestCase):
                                      {"X-MskDSP-Action": "account"})
         self.assertEqual(status, 201, raw)
         account = json.loads(raw)
-        status, raw, _ = self.request("POST", "/api/v1/devices", {"display_name": "原设备"}, action)
+        status, raw, _ = self.request("POST", "/api/v1/devices",
+                                     {"display_name": "原设备", "device_sn": " 000002 "}, action)
         self.assertEqual(status, 201, raw)
+        self.assertEqual(json.loads(raw)["device_sn"], "000002")
         path = "/api/v1/devices/" + json.loads(raw)["device_id"]
         grants = [{"account_id": account["id"], "allow_grpc": True, "allow_ssh": False}]
         status, raw, _ = self.request("PUT", path, {"display_name": "统一保存", "enabled": True, "grants": grants}, action)
         self.assertEqual(status, 200, raw)
         self.assertEqual(json.loads(raw)["display_name"], "统一保存")
+        self.assertEqual(json.loads(raw)["device_sn"], "000002")
         self.assertEqual(json.loads(self.request("GET", path + "/grants")[1]), grants)
         invalid = [{"account_id": "missing-account", "allow_grpc": True, "allow_ssh": True}]
-        status, raw, _ = self.request("PUT", path, {"display_name": "不应写入", "enabled": False, "grants": invalid}, action)
+        status, raw, _ = self.request("PUT", path, {"display_name": "不应写入", "device_sn": "000003",
+                                                   "enabled": False, "grants": invalid}, action)
         self.assertEqual(status, 400, raw)
         saved = json.loads(self.request("GET", path)[1])
         self.assertEqual(saved["display_name"], "统一保存")
+        self.assertEqual(saved["device_sn"], "000002")
         self.assertTrue(saved["enabled"])
         self.assertEqual(json.loads(self.request("GET", path + "/grants")[1]), grants)
         self.stop()
         self.start()
-        self.assertEqual(json.loads(self.request("GET", path)[1])["display_name"], "统一保存")
+        saved = json.loads(self.request("GET", path)[1])
+        self.assertEqual(saved["display_name"], "统一保存")
+        self.assertEqual(saved["device_sn"], "000002")
         self.assertEqual(json.loads(self.request("GET", path + "/grants")[1]), grants)
 
     def test_role_assignment_conflict_validation_and_restart(self):

@@ -51,6 +51,8 @@
 .device-select input { width: auto; margin: 0; }
 .device-table .device-identity { min-width: 145px; max-width: 480px; }
 .device-name { padding: 2px 0; color: var(--link); text-align: left; overflow-wrap: anywhere; }
+.device-sn { display: block; margin-block: 2px; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.device-sn.pending { color: var(--warning); }
 .device-region { min-width: 7em; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
 .device-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .device-id code { color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -90,6 +92,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .dialog-heading h2 { font-size: 19px; }
 .dialog-description { margin: 12px 0 24px; color: var(--muted); font-size: 13px; }
 .dialog-actions { justify-content: flex-end; margin-top: 24px; }
+#create-form label[for="create-sn"] { margin-top: 16px; }
 .create-dialog .hint { padding: 12px; background: var(--subtle); border-radius: 6px; margin-top: 16px; }
 #create-error, #batch-error { color: var(--danger); margin: 12px 0 0; font-size: 13px; }
 #create-error:empty, #batch-error:empty { display: none; }
@@ -140,7 +143,7 @@ body:has(dialog[open]) { overflow: hidden; }
     <button id="view-disabled" type="button" aria-pressed="false">已禁用 <span id="view-count-disabled" class="device-view-count"></span></button>
   </div>
   <div class="device-toolbar">
-    <input id="device-search" type="search" placeholder="搜索设备名称或 ID" aria-label="搜索设备名称或 ID">
+    <input id="device-search" type="search" placeholder="搜索设备名称、编号或 ID" aria-label="搜索设备名称、编号或 ID">
     <div class="region-filters" role="group" aria-label="地区筛选">
       <select id="filter-province" aria-label="筛选省份"><option value="">全部省份</option><option value="__unassigned__">未归类</option></select>
       <select id="filter-city" aria-label="筛选城市" disabled><option value="">全部城市</option></select>
@@ -150,15 +153,15 @@ body:has(dialog[open]) { overflow: hidden; }
   </div>
   <p id="region-list-unavailable" class="hint" hidden>地区目录暂不可用。刷新列表可重试。</p>
   <div class="table-scroll"><table class="data-table device-table" aria-label="现场设备列表">
-    <thead><tr><th scope="col" class="device-select"><span class="visually-hidden">选择设备</span></th><th scope="col">设备 / ID</th><th scope="col">归属地区</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+    <thead><tr><th scope="col" class="device-select"><span class="visually-hidden">选择设备</span></th><th scope="col">设备名称 / 编号 / ID</th><th scope="col">归属地区</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
     <tbody id="devices"></tbody>
   </table></div>
   <div id="device-empty" class="empty-state" hidden><strong id="empty-title">暂无现场设备</strong><span id="empty-hint">点击右上角「添加设备」，接入第一台下位机。</span></div>
   <div id="device-count" class="table-footer" role="status" aria-live="polite"></div>
 </section>
-<aside id="editor" class="device-editor" aria-labelledby="selected-title" aria-describedby="selected-id" hidden>
+<aside id="editor" class="device-editor" aria-labelledby="selected-title" aria-describedby="selected-sn selected-id" hidden>
   <div class="editor-heading">
-    <div><h2 id="selected-title" tabindex="-1"></h2><div class="editor-meta"><span id="selected-id"></span><span id="selected-status" hidden></span></div></div>
+    <div><h2 id="selected-title" tabindex="-1"></h2><span id="selected-sn" class="device-sn"></span><div class="editor-meta"><span id="selected-id"></span><span id="selected-status" hidden></span></div></div>
     <button id="close-editor" class="quiet" type="button" aria-label="关闭设备详情">✕</button>
   </div>
   <div class="editor-content">
@@ -178,7 +181,11 @@ body:has(dialog[open]) { overflow: hidden; }
         <button id="editor-access-tab" type="button" aria-pressed="false" aria-controls="editor-access">账号权限</button>
       </div>
       <div id="editor-info" class="editor-section">
-        <form id="edit-form" class="form-grid edit-device-form" novalidate><label>设备名称<input id="display-name" required maxlength="128"></label><label class="check-label"><input id="enabled" type="checkbox">启用设备</label>
+        <form id="edit-form" class="form-grid edit-device-form" novalidate>
+          <label>设备名称<input id="display-name" required maxlength="128"></label>
+          <label>设备编号<input id="edit-sn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="待补录" aria-describedby="edit-sn-hint"></label>
+          <span id="edit-sn-hint" class="hint">按铭牌 No. 后的编号补录或纠错，保留前导零。已登记的编号不可清空。</span>
+          <label class="check-label"><input id="enabled" type="checkbox">启用设备</label>
           <fieldset id="edit-region" class="region-fields"><legend>归属地区</legend>
             <div class="region-pickers">
               <select id="edit-province" aria-label="省级地区"></select>
@@ -200,9 +207,10 @@ body:has(dialog[open]) { overflow: hidden; }
 </div>
 <dialog id="create-dialog" class="create-dialog" aria-labelledby="create-title" aria-describedby="create-description">
   <div class="dialog-heading"><h2 id="create-title">添加设备</h2><button id="close-create" class="quiet" type="button" aria-label="关闭添加设备">✕</button></div>
-  <p id="create-description" class="dialog-description">填写设备名称，平台将自动生成设备 ID 和接入令牌。</p>
+  <p id="create-description" class="dialog-description">填写设备名称和铭牌上的设备编号，平台将自动生成设备 ID 和接入令牌。</p>
   <form id="create-form">
     <label for="create-name">设备名称</label><input id="create-name" name="display_name" placeholder="例如：研发测试（DSP）" required maxlength="128" autofocus>
+    <label for="create-sn">设备编号</label><input id="create-sn" type="text" name="device_sn" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填写铭牌 No. 后的编号，保留前导零">
     <fieldset id="create-region" class="region-fields"><legend>归属地区（可选）</legend>
       <div class="region-pickers">
         <select id="create-province" aria-label="省级地区"></select>
@@ -253,8 +261,18 @@ function showEditorSection(section){
     $(`editor-${name}-tab`).setAttribute('aria-pressed',String(section===name));
   }
 }
+function validateDeviceSn(sn){
+  if(!sn)throw new Error('请填写设备编号。');
+  if(/\p{Cc}/u.test(sn)||new TextEncoder().encode(sn).length>128)
+    throw new Error('设备编号不能超过 128 个 UTF-8 字节，且不能包含控制字符。');
+}
+function showDeviceSn(target,sn){
+  target.className=sn?'device-sn':'device-sn pending';
+  target.textContent=`设备编号 ${sn||'待补录'}`;
+}
 function showEditorDevice(device){
   $('selected-title').textContent=device.display_name;
+  showDeviceSn($('selected-sn'),device.device_sn);
   $('selected-id').textContent=device.device_id;
   const badge=$('selected-status');badge.hidden=!selected;
   if(selected)updateStatusBadge(badge,device);
@@ -345,7 +363,7 @@ const createRegion=regionPicker('create'),editRegion=regionPicker('edit'),batchR
 // 保存等待期间锁定草稿，结束时恢复每个控件原本的禁用状态。
 function lockEditorInputs(){
   if(!busyEditorInputs)return;
-  for(const input of [$('display-name'),$('enabled'),...$('grants').querySelectorAll('input')]){
+  for(const input of [$('display-name'),$('edit-sn'),$('enabled'),...$('grants').querySelectorAll('input')]){
     if(!busyEditorInputs.has(input))busyEditorInputs.set(input,input.disabled);
     input.disabled=true;
   }
@@ -451,7 +469,8 @@ function openDevice(device,control){
 function render(){
   const root=$('devices'),query=$('device-search').value.trim().toLocaleLowerCase();
   const regionDevices=devices.filter(matchesRegion);
-  const visible=regionDevices.filter(device=>(!query||`${device.display_name} ${device.device_id}`.toLocaleLowerCase().includes(query))&&(statusView==='all'||deviceStatus(device)===statusView));
+  const visible=regionDevices.filter(device=>(statusView==='all'||deviceStatus(device)===statusView)
+    &&(!query||[device.display_name,device.device_sn,device.device_id].some(value=>value?.toLocaleLowerCase().includes(query))));
   const visibleIds=new Set(visible.map(device=>device.device_id));
   for(const id of checkedDevices)if(!visibleIds.has(id))checkedDevices.delete(id);
   updateBatchButton();
@@ -464,7 +483,7 @@ function render(){
   $('device-count').textContent=`显示 ${visible.length} / ${regionDevices.length} 台设备`;
   $('device-empty').hidden=visible.length>0;
   $('empty-title').textContent=devices.length?'没有匹配的设备':'暂无现场设备';
-  $('empty-hint').textContent=devices.length?'试试切换地区或调整名称、设备 ID、状态筛选。':'点击右上角「添加设备」，接入第一台下位机。';
+  $('empty-hint').textContent=devices.length?'试试切换地区、状态，或搜索其他设备名称、编号或 ID。':'点击右上角「添加设备」，接入第一台下位机。';
   rowControls.clear();root.replaceChildren();
   for(const device of visible){
     const row=document.createElement('tr');row.className=selected?.device_id===device.device_id?'is-selected':'';
@@ -472,15 +491,18 @@ function render(){
     identity.className='device-identity';name.className='quiet device-name';name.type='button';name.textContent=device.display_name;name.disabled=busy;
     name.setAttribute('aria-controls','editor');name.setAttribute('aria-expanded',String(!!row.className));
     name.addEventListener('click',()=>openDevice(device,'name'));
+    const sn=document.createElement('span');showDeviceSn(sn,device.device_sn);
+    const label=`${device.display_name}（${device.device_sn||device.device_id}）`;
+    name.setAttribute('aria-label',label);
     const idGroup=document.createElement('div'),code=document.createElement('code'),copy=document.createElement('button');
     idGroup.className='device-id';code.textContent=device.device_id.length>28?`${device.device_id.slice(0,18)}…${device.device_id.slice(-6)}`:device.device_id;code.title=device.device_id;
-    copy.type='button';copy.className='quiet copy-device-id';copy.textContent='复制';copy.disabled=busy;copy.setAttribute('aria-label',`复制 ${device.display_name} 的设备 ID`);
+    copy.type='button';copy.className='quiet copy-device-id';copy.textContent='复制';copy.disabled=busy;copy.setAttribute('aria-label',`复制 ${label} 的设备 ID`);
     copy.addEventListener('click',()=>operation(async()=>{await copyText(device.device_id);message('设备 ID 已复制。');}));
-    idGroup.append(code,copy);identity.append(name,idGroup);
+    idGroup.append(code,copy);identity.append(name,sn,idGroup);
     const region=document.createElement('td');region.className='device-region';region.textContent=regionParts(device.region).join(' / ')||'未归类';
     const statusCell=document.createElement('td'),badge=document.createElement('span');
     updateStatusBadge(badge,device);statusCell.append(badge);
-    const action=document.createElement('td'),manage=document.createElement('button');manage.type='button';manage.className='quiet manage-device';manage.disabled=busy;manage.textContent=selected?.device_id===device.device_id?'正在管理':'管理';manage.setAttribute('aria-label',`管理 ${device.display_name}`);
+    const action=document.createElement('td'),manage=document.createElement('button');manage.type='button';manage.className='quiet manage-device';manage.disabled=busy;manage.textContent=selected?.device_id===device.device_id?'正在管理':'管理';manage.setAttribute('aria-label',`管理 ${label}`);
     manage.setAttribute('aria-controls','editor');manage.setAttribute('aria-expanded',String(!!row.className));
     manage.addEventListener('click',()=>openDevice(device,'manage'));
     const [selection,checkbox]=deviceSelection(device);
@@ -500,6 +522,7 @@ async function select(device,keepCredential=false){
   const current=await api(`/api/v1/devices/${encodeURIComponent(device.device_id)}/grants`);
   if(!keepCredential){clearCredential();$('editor-message').textContent='';}
   selected=device;showEditorDevice(device);render();
+  $('edit-sn').value=device.device_sn??'';
   $('display-name').value=device.display_name;$('enabled').checked=device.enabled;editRegion.set(device.region??null);$('settings-fields').hidden=false;
   renderGrants(latestAccounts,current);savedGrants=JSON.stringify(readGrants());
 }
@@ -548,8 +571,9 @@ function readGrants(){
 function changedRegion(){
   return JSON.stringify(regionParts(editRegion.value()))!==JSON.stringify(regionParts(selected.region));
 }
+function changedSn(){return $('edit-sn').value.trim()!==(selected.device_sn??'');}
 function hasDraft(){
-  return !!selected&&($('display-name').value!==selected.display_name||$('enabled').checked!==selected.enabled||changedRegion()||JSON.stringify(readGrants())!==savedGrants);
+  return !!selected&&($('display-name').value!==selected.display_name||changedSn()||$('enabled').checked!==selected.enabled||changedRegion()||JSON.stringify(readGrants())!==savedGrants);
 }
 function confirmDiscardDraft(){return !hasDraft()||confirm('设备设置有未保存的修改，放弃这些修改？');}
 function requestCloseEditor(){if(!busy&&confirmDiscardDraft())closeEditor();}
@@ -605,13 +629,15 @@ $('create-form').addEventListener('submit',e=>{e.preventDefault();if(busy||!conf
   const form=new FormData(e.target),name=String(form.get('display_name')||'').trim();
   $('create-error').textContent='';
   if(!name)throw new Error('请填写设备名称。');
+  const sn=String(form.get('device_sn')||'').trim();
+  validateDeviceSn(sn);
   const region=createRegion.read();
-  const created=await api('/api/v1/devices','POST',{display_name:name,...(region?{region}:{})});
+  const created=await api('/api/v1/devices','POST',{display_name:name,device_sn:sn,...(region?{region}:{})});
   e.target.reset();$('create-dialog').close();
   selected=null;$('settings-fields').hidden=true;$('grants').replaceChildren();$('editor-message').textContent='';
   editorOrigin={button:$('open-create')};showEditorSection('info');showEditorDevice(created);showCredential(created);focusControl($('selected-title'));
   checkedDevices.clear();regionPath=[];$('device-search').value='';statusView='all';
-  const newDevice={device_id:created.device_id,display_name:created.display_name,enabled:created.enabled,region:created.region};
+  const newDevice={device_id:created.device_id,device_sn:created.device_sn,display_name:created.display_name,enabled:created.enabled,region:created.region};
   // 先显示一次性凭据，后续刷新失败时也能继续复制保存。
   updateDevices([...devices,newDevice]);
   await reload();await select(devices.find(device=>device.device_id===created.device_id)??newDevice,true);
@@ -623,6 +649,11 @@ $('edit-form').addEventListener('submit',e=>{e.preventDefault();
   if(!name.validity.valid){showEditorSection('info');name.reportValidity();return;}
   operation(async()=>{
     const draft={display_name:name.value,enabled:$('enabled').checked};
+    if(changedSn()){
+      draft.device_sn=$('edit-sn').value.trim();
+      try{validateDeviceSn(draft.device_sn);}
+      catch(error){showEditorSection('info');focusControl($('edit-sn'));throw error;}
+    }
     if(changedRegion()){
       try{
         draft.region=editRegion.read();
@@ -632,13 +663,16 @@ $('edit-form').addEventListener('submit',e=>{e.preventDefault();
     const latestAccounts=await api('/api/v1/accounts'),rows=[...$('grants').children];
     if(latestAccounts.length!==rows.length||rows.some(row=>!latestAccounts.some(account=>account.id===row.dataset.account&&account.role===row.dataset.role))){
       await select(selected,true);name.value=draft.display_name;$('enabled').checked=draft.enabled;
+      if('device_sn' in draft)$('edit-sn').value=draft.device_sn;
       if('region' in draft)editRegion.set(draft.region);
       message('账号角色已变化，已刷新权限，请确认后重新保存。');return;
     }
+    if(selected.device_sn&&draft.device_sn&&!confirm(`将设备编号从“${selected.device_sn}”更正为“${draft.device_sn}”？请核对设备铭牌，远程设备 ID 将保持不变。`))return;
     if(!draft.enabled&&!confirm('禁用会断开设备及全部远程会话，继续？'))return;
     const grants=readGrants();
     const updated=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}`,'PUT',{...draft,grants});
     selected=updated;showEditorDevice(updated);name.value=updated.display_name;$('enabled').checked=updated.enabled;
+    $('edit-sn').value=updated.device_sn??'';
     renderGrants(latestAccounts,grants);savedGrants=JSON.stringify(readGrants());editRegion.set(updated.region??null);
     updateDevices(devices.map(device=>device.device_id===updated.device_id?updated:device));
     await reload();message('设备设置和权限已保存，撤销的访问将在一秒内终止。');
@@ -646,7 +680,7 @@ $('edit-form').addEventListener('submit',e=>{e.preventDefault();
 });
 $('rotate').addEventListener('click',()=>operation(async()=>{if(!selected||!confirm('轮换令牌会断开设备及全部远程会话，旧令牌立即失效，继续？'))return;clearCredential();const result=await api(`/api/v1/devices/${encodeURIComponent(selected.device_id)}/token`,'POST');showCredential(result);await reload();message('令牌已轮换，请复制并更新现场设备的接入配置。');}));
 $('delete').addEventListener('click',()=>operation(async()=>{
-  if(!selected||!confirm(`${hasDraft()?'设备设置有未保存的修改。':''}删除设备会撤销所有权限并断开远程会话，继续？`))return;
+  if(!selected||!confirm(`${hasDraft()?'设备设置有未保存的修改。':''}删除设备会撤销所有权限并断开远程会话。已登记的设备编号将保留且不可复用。确定删除？`))return;
   const id=selected.device_id;
   await api(`/api/v1/devices/${encodeURIComponent(id)}`,'DELETE');
   updateDevices(devices.filter(device=>device.device_id!==id));closeEditor();

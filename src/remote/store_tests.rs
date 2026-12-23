@@ -11,10 +11,12 @@ async fn vertical_security_store_permissions_follow_ssh_only() {
         .create(
             NewDevice {
                 device_id: "field".into(),
+                device_sn: "SN-field".into(),
                 display_name: "现场".into(),
                 region: None,
             },
             vec![],
+            "root",
         )
         .await
         .unwrap();
@@ -61,6 +63,7 @@ async fn device_and_initial_grants_are_atomic() {
     db.execute_batch("CREATE TRIGGER reject_grant BEFORE INSERT ON grants WHEN NEW.account_id='rejected' BEGIN SELECT RAISE(ABORT,'授权写入失败'); END;").unwrap();
     let input = || NewDevice {
         device_id: "new-device".into(),
+        device_sn: "SN-new-device".into(),
         display_name: "新设备".into(),
         region: Some(guangdong_region()),
     };
@@ -79,7 +82,7 @@ async fn device_and_initial_grants_are_atomic() {
         ]
     };
     assert!(matches!(
-        store.create(input(), grants()).await,
+        store.create(input(), grants(), "root").await,
         Err(StoreError::Storage)
     ));
     assert!(store.list().await.unwrap().is_empty());
@@ -91,8 +94,14 @@ async fn device_and_initial_grants_are_atomic() {
         .query_row("SELECT count(*) FROM device_regions", [], |row| row.get(0))
         .unwrap();
     assert_eq!(region_count, 0);
+    for table in ["device_nameplates", "device_sn_audit"] {
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
     db.execute_batch("DROP TRIGGER reject_grant;").unwrap();
-    store.create(input(), grants()).await.unwrap();
+    store.create(input(), grants(), "root").await.unwrap();
     drop(store);
     let reopened = DeviceStore::open(path).await.unwrap();
     assert_eq!(
@@ -112,20 +121,22 @@ async fn device_and_initial_grants_are_atomic() {
     }
 }
 
-// 仅提供中文名称时生成独立 ID；改名、轮换及重新打开数据库均保持身份。
+// 同名不同铭牌生成独立 ID，改名、轮换及重新打开数据库均保持身份和铭牌。
 #[tokio::test]
 async fn generated_device_ids_are_independent_and_persist() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("devices.sqlite3");
     let store = DeviceStore::open(path.clone()).await.unwrap();
-    let input = || {
+    let input = |sn: &str| {
         serde_json::from_value::<NewDevice>(serde_json::json!({
-            "display_name": "一号光伏网关"
+            "display_name": "一号光伏网关", "device_sn": sn
         }))
         .unwrap()
     };
-    let first = store.create(input(), vec![]).await.unwrap();
-    let second = store.create(input(), vec![]).await.unwrap();
+    let first = store.create(input(" 000A "), vec![], "root").await.unwrap();
+    let second = store.create(input("000a"), vec![], "root").await.unwrap();
+    assert_eq!(first.device.device_sn, "000A");
+    assert_eq!(second.device.device_sn, "000a");
     let id = first.device.device_id.clone();
     assert!(id.starts_with("device-"));
     assert_eq!(id.len(), 39);
@@ -141,27 +152,26 @@ async fn generated_device_ids_are_independent_and_persist() {
         .update(
             &id,
             DeviceUpdate {
+                device_sn: None,
                 display_name: "更名后的网关".into(),
                 enabled: true,
                 region: RegionUpdate::Keep,
             },
+            "root",
         )
         .await
         .unwrap();
     assert_eq!(renamed.device_id, id);
+    assert_eq!(renamed.device_sn, "000A");
     let rotated = store.rotate(&id).await.unwrap();
     assert_eq!(rotated.device.device_id, id);
+    assert_eq!(rotated.device.device_sn, "000A");
     assert!(store.authenticate(&first.token).await.is_err());
     drop(store);
     let reopened = DeviceStore::open(path).await.unwrap();
-    assert_eq!(
-        reopened
-            .authenticate(&rotated.token)
-            .await
-            .unwrap()
-            .device_id,
-        id
-    );
+    let identity = reopened.authenticate(&rotated.token).await.unwrap();
+    assert_eq!(identity.device_sn, "000A");
+    assert_eq!(identity.device_id, id);
     assert_eq!(
         reopened.get(&id).await.unwrap().display_name,
         "更名后的网关"
@@ -177,11 +187,11 @@ async fn explicit_invalid_device_ids_are_still_rejected() {
         .unwrap();
     for id in ["", "中文标识", "a/b", "a\nb"] {
         let input = serde_json::from_value::<NewDevice>(serde_json::json!({
-            "device_id": id, "display_name": "网关"
+            "device_id": id, "display_name": "网关", "device_sn": "1234"
         }))
         .unwrap();
         assert!(matches!(
-            store.create(input, vec![]).await,
+            store.create(input, vec![], "root").await,
             Err(StoreError::Invalid(_))
         ));
     }
@@ -198,10 +208,12 @@ async fn credentials_grants_persist_and_rotate() {
         .create(
             NewDevice {
                 device_id: "field-01".into(),
+                device_sn: "SN-field-01".into(),
                 display_name: "现场一".into(),
                 region: None,
             },
             vec![],
+            "root",
         )
         .await
         .unwrap();
@@ -250,10 +262,12 @@ async fn credentials_grants_persist_and_rotate() {
         .update(
             "field-01",
             DeviceUpdate {
+                device_sn: None,
                 display_name: "现场一".into(),
                 enabled: false,
                 region: RegionUpdate::Keep,
             },
+            "root",
         )
         .await
         .unwrap();
@@ -294,10 +308,12 @@ async fn token_is_hashed_and_invalid_grants_preserve_previous_values() {
         .create(
             NewDevice {
                 device_id: "device".into(),
+                device_sn: "SN-device".into(),
                 display_name: "现场".into(),
                 region: None,
             },
             vec![],
+            "root",
         )
         .await
         .unwrap();
@@ -356,6 +372,7 @@ async fn legacy_grants_require_explicit_confirmation_and_survive_reopen() {
     ).unwrap();
     let store = DeviceStore::open(path.clone()).await.unwrap();
     assert!(store.get("legacy").await.unwrap().region.is_none());
+    assert!(store.get("legacy").await.unwrap().device_sn.is_empty());
     assert!(store.grants("legacy").await.unwrap().is_empty());
     assert!(store.for_account("operator").await.unwrap().is_empty());
     for service in ["ModuleManager", "ssh"] {
@@ -439,14 +456,17 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
         .create(
             NewDevice {
                 device_id: "device".into(),
+                device_sn: "SN-device".into(),
                 display_name: "原设备".into(),
                 region: None,
             },
             vec![old.clone()],
+            "operator",
         )
         .await
         .unwrap();
     let changed = || DeviceUpdate {
+        device_sn: Some("new-sn".into()),
         display_name: "新设备".into(),
         enabled: false,
         region: RegionUpdate::Set(Some(guangdong_region())),
@@ -468,6 +488,7 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
     let assert_original = || async {
         let device = store.get("device").await.unwrap();
         assert_eq!(device.display_name, "原设备");
+        assert_eq!(device.device_sn, "SN-device");
         assert!(device.enabled);
         assert!(device.region.is_none());
         assert_eq!(
@@ -477,7 +498,12 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
     };
     assert!(matches!(
         store
-            .update_with_grants("device", changed(), Some(vec![old.clone(), old.clone()]))
+            .update_with_grants(
+                "device",
+                changed(),
+                Some(vec![old.clone(), old.clone()]),
+                "root"
+            )
             .await,
         Err(StoreError::Invalid(_))
     ));
@@ -487,11 +513,13 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
             .update_with_grants(
                 "device",
                 DeviceUpdate {
+                    device_sn: None,
                     display_name: " ".into(),
                     enabled: false,
                     region: RegionUpdate::Keep,
                 },
-                Some(vec![])
+                Some(vec![]),
+                "root"
             )
             .await,
         Err(StoreError::Invalid(_))
@@ -501,19 +529,20 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
     db.execute_batch("CREATE TRIGGER reject_grant BEFORE INSERT ON grants WHEN NEW.account_id='rejected' BEGIN SELECT RAISE(ABORT,'授权写入失败'); END;").unwrap();
     assert!(matches!(
         store
-            .update_with_grants("device", changed(), Some(replacement()))
+            .update_with_grants("device", changed(), Some(replacement()), "root")
             .await,
         Err(StoreError::Storage)
     ));
     assert_original().await;
     db.execute_batch("DROP TRIGGER reject_grant;").unwrap();
     store
-        .update_with_grants("device", changed(), Some(replacement()))
+        .update_with_grants("device", changed(), Some(replacement()), "root")
         .await
         .unwrap();
     drop(store);
     let reopened = DeviceStore::open(path).await.unwrap();
     assert_eq!(reopened.get("device").await.unwrap().display_name, "新设备");
+    assert_eq!(reopened.get("device").await.unwrap().device_sn, "new-sn");
     assert!(!reopened.get("device").await.unwrap().enabled);
     assert_eq!(
         serde_json::json!(reopened.grants("device").await.unwrap()),
@@ -523,10 +552,12 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
         .update(
             "device",
             DeviceUpdate {
+                device_sn: None,
                 display_name: "旧接口".into(),
                 enabled: true,
                 region: RegionUpdate::Keep,
             },
+            "root",
         )
         .await
         .unwrap();
@@ -539,10 +570,24 @@ async fn unified_device_update_rolls_back_validation_and_mid_transaction_failure
         Some(guangdong_region())
     );
     reopened
-        .update_with_grants("device", changed(), Some(vec![]))
+        .update_with_grants("device", changed(), Some(vec![]), "root")
         .await
         .unwrap();
     assert!(reopened.grants("device").await.unwrap().is_empty());
+    let audit: Vec<(String, String, String)> = db
+        .prepare("SELECT actor,previous_sn,device_sn FROM device_sn_audit ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(audit.len(), 2);
+    assert_eq!(audit[0].0, "operator");
+    assert!(audit[0].1.is_empty());
+    assert_eq!(audit[0].2, "SN-device");
+    assert_eq!(audit[1].0, "root");
+    assert_eq!(audit[1].1, "SN-device");
+    assert_eq!(audit[1].2, "new-sn");
 }
 
 fn guangdong_region() -> DeviceRegion {
@@ -568,6 +613,7 @@ async fn version_two_region_extension_preserves_data_and_allows_legacy_writes() 
     .unwrap();
     let store = DeviceStore::open(path).await.unwrap();
     assert!(store.get("legacy").await.unwrap().region.is_none());
+    assert!(store.get("legacy").await.unwrap().device_sn.is_empty());
     assert_eq!(store.grants("legacy").await.unwrap().len(), 1);
     store
         .set_regions(vec!["legacy".into()], Some(guangdong_region()))
@@ -585,6 +631,71 @@ async fn version_two_region_extension_preserves_data_and_allows_legacy_writes() 
     .unwrap();
     let device = store.get("legacy").await.unwrap();
     assert_eq!(device.display_name, "重新创建设备");
+    assert!(device.device_sn.is_empty());
     assert!(device.region.is_none());
     assert!(store.grants("legacy").await.unwrap().is_empty());
+
+    // 旧程序新增的设备也能补录，登记后旧程序再删除不能以原 ID 重建。
+    let registered = store
+        .update(
+            "legacy",
+            DeviceUpdate {
+                device_sn: Some(" 001 ".into()),
+                display_name: device.display_name,
+                enabled: true,
+                region: RegionUpdate::Keep,
+            },
+            "root",
+        )
+        .await
+        .unwrap();
+    assert_eq!(registered.device_sn, "001");
+    db.execute("DELETE FROM devices WHERE id='legacy'", [])
+        .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO devices VALUES('legacy','重复设备',1,'third-token-hash',3)",
+            [],
+        )
+        .is_err()
+    );
+    assert!(store.list().await.unwrap().is_empty());
+}
+
+// 独立连接同时登记相同铭牌时只能有一条记录，重开后仍保护已注销的两个标识。
+#[tokio::test]
+async fn nameplate_registration_is_atomic_and_survives_device_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("devices.sqlite3");
+    let left = DeviceStore::open(path.clone()).await.unwrap();
+    let right = DeviceStore::open(path.clone()).await.unwrap();
+    let input = |id: &str, sn: &str| NewDevice {
+        device_id: id.to_owned(),
+        device_sn: sn.to_owned(),
+        display_name: "光伏网关".into(),
+        region: None,
+    };
+    let (a, b) = tokio::join!(
+        left.create(input("a", " 0001"), vec![], "creator"),
+        right.create(input("b", "0001 "), vec![], "root")
+    );
+    let (winner, loser) = if a.is_ok() { (a, b) } else { (b, a) };
+    let created = winner.unwrap();
+    assert!(matches!(loser, Err(StoreError::SerialConflict)));
+    assert_eq!(left.list().await.unwrap().len(), 1);
+    let id = &created.device.device_id;
+    left.delete(id).await.unwrap();
+    drop(left);
+    drop(right);
+    let reopened = DeviceStore::open(path).await.unwrap();
+    assert!(reopened.authenticate(&created.token).await.is_err());
+    assert!(matches!(
+        reopened.create(input(id, "0002"), vec![], "root").await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        reopened.create(input("c", "0001"), vec![], "root").await,
+        Err(StoreError::SerialConflict)
+    ));
+    assert!(reopened.list().await.unwrap().is_empty());
 }

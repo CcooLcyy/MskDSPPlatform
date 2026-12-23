@@ -10,8 +10,9 @@ PAGE = Path(__file__).resolve().parents[1] / "web" / "devices.html"
 
 
 class DevicePageTests(unittest.TestCase):
-    def run_scenario(self, scenario, *, region_catalog_fails=False):
-        page = PAGE.read_text(encoding="utf-8")
+    def run_scenario(self, scenario, *, region_catalog_fails=False, operator_page=False):
+        path = PAGE.with_name("device-create.html") if operator_page else PAGE
+        page = path.read_text(encoding="utf-8")
         script = re.search(r'<script type="module">([\s\S]*?)</script>', page).group(1)
         node = shutil.which("node")
         self.assertIsNotNone(node)
@@ -22,6 +23,7 @@ const elements = new Map(), windowEvents = {}, calls = [], copied = [];
 let fallbackWorks = true, fallbackCalls = 0, failReload = false, failCreate = false;
 let holdCreate = false, finishCreate = null;
 let failDeviceUpdate = false, holdDeviceUpdate = false, finishDeviceUpdate = null;
+let duplicateSn = false;
 let failGrants = false, failRegionCatalog = REGION_CATALOG_FAILS, failBatch = false;
 let active = null, chosen = null;
 class Element {
@@ -29,13 +31,14 @@ class Element {
     this.id = id; this.tagName = tagName; this.value = ''; this.type = '';
     this.textContent = ''; this.hidden = !!id; this.disabled = false;
     this.className = ''; this.open = false; this.scrolls = [];
+    this.classList = {toggle: (name, enabled) => {this.className = enabled ? name : '';}};
     this.children = []; this.listeners = {}; this.style = {}; this.dataset = {}; this.attributes = {}; this.validity = {valid: true};
   }
   set innerHTML(value) { throw Error('禁止将动态字段写入 HTML'); }
   addEventListener(type, handler) { this.listeners[type] = handler; }
   append(...nodes) { for (const node of nodes) node.parentNode = this; this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; this.textContent = ''; }
-  reset() { this.fields = {}; if (this.id === 'create-form') element('create-name').value = ''; }
+  reset() { if (this.id === 'create-form') for (const id of ['create-name','create-sn']) element(id).value = ''; }
   showModal() { this.open = true; }
   close() { const wasOpen = this.open; this.open = false; if (wasOpen) this.listeners.close?.(); }
   click() {
@@ -67,6 +70,7 @@ const element = id => {
   return elements.get(id);
 };
 for (const match of PAGE.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bid="([^"]+)"/g)) element(match[2]).tagName = match[1];
+element('create-form').hidden = false;
 const descendants = root => (root.children || []).flatMap(child => [child, ...descendants(child)]);
 const rowButton = (index, name) => descendants(element('devices').children[index]).find(child => child.className?.split(' ').includes(name));
 const rowName = index => rowButton(index, 'device-name').textContent;
@@ -91,12 +95,13 @@ const document = {
 };
 const navigator = {clipboard: {writeText: async value => {copied.push(value);}}};
 let records = [], accountRecords = [], grantRecords = [];
-const created = {device_id: 'device-1234567890abcdef1234567890abcdef', display_name: '一号网关<img onerror=alert(1)>', token: 'first-token', enabled: true};
+const created = {device_id: 'device-1234567890abcdef1234567890abcdef', device_sn: '000012345678', display_name: '一号网关<img onerror=alert(1)>', token: 'first-token', enabled: true};
 const regionCatalog = {'广东省': {'深圳市': ['南山区', '福田区'], '东莞市': []}, '浙江省': {'杭州市': ['余杭区']}};
 const response = (body, status = 200) => ({ok: status < 400, status, json: async () => body});
 const fetch = async (url, options) => {
   calls.push({url, options});
   if (url === '/api/v1/auth/me') return response({username: 'admin', role: 'admin'});
+  if (url === '/api/v1/auth/session') return response({username: 'worker', role: 'operator', can_create_device: true});
   if (url === '/api/v1/accounts') return response(accountRecords.map(account => ({...account})));
   if (url === '/api/v1/device-regions' && options.method === 'GET') {
     return failRegionCatalog ? response({error: '地区目录加载失败'}, 503) : response(regionCatalog);
@@ -109,7 +114,7 @@ const fetch = async (url, options) => {
   }
   if (url === '/api/v1/devices' && options.method === 'POST') {
     if (holdCreate) await new Promise(resolve => {finishCreate = resolve;});
-    if (failCreate) return response({error: '设备名称已存在'}, 409);
+    if (failCreate) return response({error: '设备编号已存在'}, 409);
     const settings = JSON.parse(options.body);
     const device = {...created, ...settings};
     records = [{...device}]; delete records[0].token;
@@ -125,6 +130,7 @@ const fetch = async (url, options) => {
   if (url === `/api/v1/devices/${created.device_id}` && options.method === 'PUT') {
     if (holdDeviceUpdate) await new Promise(resolve => {finishDeviceUpdate = resolve;});
     if (failDeviceUpdate) return response({error: '设备保存失败'}, 503);
+    if (duplicateSn) return response({error: '设备编号已存在'}, 409);
     const {grants, ...settings} = JSON.parse(options.body);
     if (grants !== undefined) grantRecords = grants;
     const updated = {...records[0], ...settings};
@@ -137,8 +143,9 @@ const fetch = async (url, options) => {
 };
 let confirmResult = true;
 const confirmations = [];
-const context = vm.createContext({document, navigator, fetch, confirm: text => {confirmations.push(text); return confirmResult;},
-  location: {assign() {}}, FormData: class {constructor(form) {this.form = form;} get(key) {return this.form.fields?.[key] ?? (key === 'display_name' ? element('create-name').value : null);}},
+const context = vm.createContext({document, navigator, fetch, TextEncoder, confirm: text => {confirmations.push(text); return confirmResult;},
+  Option: class extends Element {constructor(text,value) {super('', 'option'); this.textContent = text; this.value = value;}},
+  location: {assign() {}}, FormData: class {get(key) {return element({display_name:'create-name',device_sn:'create-sn'}[key]).value;}},
   window: {addEventListener: (type, handler) => {windowEvents[type] = handler;}},
 });
 vm.runInContext(SOURCE, context);
@@ -165,8 +172,10 @@ function escapeEditor(target = document.activeElement) {
   return event;
 }
 async function save() {const form=element('edit-form'); form.listeners.submit({target:form,preventDefault(){}}); await settle();}
-async function create() {
-  const form = element('create-form'); form.fields = {display_name: created.display_name};
+async function create(sn = created.device_sn) {
+  const form = element('create-form');
+  element('create-name').value = created.display_name;
+  element('create-sn').value = sn;
   form.listeners.submit({target: form, preventDefault() {}}); await settle();
 }
 async function assertCleared() {
@@ -192,7 +201,7 @@ async function assertCleared() {
                                 capture_output=True, text=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    # 创建时仅输入中文名称，读取服务器生成的 ID 与令牌，动态名称不能执行 HTML。
+    # 创建时输入中文名称和铭牌编号，读取服务器生成的 ID 与令牌，动态名称不能执行 HTML。
     def test_create_with_name_and_copy_credentials(self):
         page = PAGE.read_text(encoding="utf-8")
         form = re.search(r'<form id="create-form"[\s\S]*?</form>', page).group()
@@ -201,7 +210,9 @@ async function assertCleared() {
         self.run_scenario(r'''
 await create();
 const request = calls.find(call => call.url === '/api/v1/devices' && call.options.method === 'POST');
-assert.deepEqual(JSON.parse(request.options.body), {display_name: created.display_name});
+assert.deepEqual(JSON.parse(request.options.body), {display_name: created.display_name, device_sn: created.device_sn});
+assert.ok(element('selected-sn').textContent.includes(created.device_sn));
+assert.equal(element('edit-sn').value, created.device_sn);
 assert.equal(element('credential-panel').hidden, false);
 assert.equal(element('credential-name').value, created.display_name);
 assert.equal(element('credential-id').value, created.device_id);
@@ -214,6 +225,97 @@ assert.equal(copied[3], `设备名称：${created.display_name}\n设备 ID：${c
 assert.equal(element('credential').type, 'password');
 await click('reveal'); assert.equal(element('credential').type, 'text');
 await click('dismiss'); await assertCleared();
+''')
+
+    # 两个备案入口按 UTF-8 字节校验，保留编号开头的零并在提交前去除首尾空白。
+    def test_device_sn_contract_on_both_create_pages(self):
+        for operator in (False, True):
+            with self.subTest(operator_page=operator):
+                page = PAGE.with_name("device-create.html") if operator else PAGE
+                markup = page.read_text(encoding="utf-8")
+                self.assertRegex(markup, r'<input id="create-sn"[^>]*name="device_sn"[^>]*required')
+                self.run_scenario(r'''
+const isOperator = elements.has('device-fields');
+if (!isOperator) await click('open-create');
+const error = element(isOperator ? 'message' : 'create-error');
+const posts = () => calls.filter(call => call.options.method === 'POST');
+for (const invalid of ['', '  ', 'A\x01B', 'A\u009fB', '0'.repeat(129), '号'.repeat(43)]) {
+  await create(invalid);
+  assert.match(error.textContent, /设备编号/);
+  assert.equal(posts().length, 0);
+}
+const sn = '00' + '号'.repeat(42);
+await create('  ' + sn + '  ');
+assert.equal(posts().length, 1);
+assert.deepEqual(JSON.parse(posts()[0].options.body), {display_name:created.display_name,device_sn:sn});
+assert.equal(element('credential-id').value, created.device_id);
+''', operator_page=operator)
+
+    # 运维人员只能在添加页面提交编号，服务端冲突保留草稿，成功后仍可复制接入凭据。
+    def test_operator_create_duplicate_retry_and_reset(self):
+        self.run_scenario(r'''
+assert.equal(element('device-fields').disabled, false);
+change('create-province', '广东省'); change('create-city', '深圳市');
+failCreate = true;
+await create();
+assert.equal(element('message').textContent, '设备编号已存在');
+assert.equal(element('create-sn').value, created.device_sn);
+assert.equal(element('create-form').hidden, false);
+failCreate = false;
+await create('0001');
+assert.deepEqual(JSON.parse(calls.at(-1).options.body), {
+  display_name:created.display_name,device_sn:'0001',region:{province:'广东省',city:'深圳市',district:null},
+});
+assert.equal(element('credential-panel').hidden, false);
+assert.ok(element('created-device').textContent.includes('0001'));
+assert.ok(element('created-device').textContent.includes(created.display_name));
+await click('copy-id'); await click('copy-token');
+assert.deepEqual(copied, [created.device_id,created.token]);
+await click('create-another');
+for (const id of ['create-name','create-sn','credential-id','credential-token']) assert.equal(element(id).value,'');
+assert.equal(element('created-device').textContent, '');
+assert.equal(element('create-form').hidden, false);
+''', operator_page=True)
+
+    # 存量设备可先改其他信息，补录后禁止清空；纠错确认、发生冲突或撤销时保持原登记与草稿。
+    def test_backfill_and_correct_sn_through_unified_save(self):
+        self.run_scenario(r'''
+records = [{device_id:created.device_id,display_name:'旧设备',device_sn:'',enabled:true}];
+await click('refresh'); await clickRow(0, 'manage-device');
+const sn = element('edit-sn');
+const writes = () => calls.filter(call => call.options.method === 'PUT').map(call => JSON.parse(call.options.body));
+assert.match(element('selected-sn').textContent, /待补录/);
+element('display-name').value = '已改名';
+await save();
+assert.equal('device_sn' in writes().at(-1), false);
+sn.value = '  009900  ';
+confirmResult = false; await click('close-editor');
+assert.equal(element('editor').hidden, false);
+assert.match(confirmations.at(-1), /未保存/);
+confirmResult = true; await save();
+assert.equal(writes().at(-1).device_sn, '009900');
+assert.equal(sn.value, '009900');
+assert.match(rowButton(0, 'device-sn').textContent, /009900/);
+assert.match(element('selected-sn').textContent, /009900/);
+for (const invalid of ['  ', 'A\x01B', '号'.repeat(43)]) {
+  sn.value = invalid; await click('editor-access-tab'); await save();
+  assert.equal(element('editor-info').hidden, false);
+  assert.match(element('editor-message').textContent, /设备编号/);
+  assert.equal(writes().length, 2);
+}
+sn.value = '009901';
+confirmResult = false; await save();
+assert.match(confirmations.at(-1), /009900.*009901/);
+assert.equal(writes().length, 2);
+confirmResult = true; duplicateSn = true; await save();
+assert.equal(element('editor-message').textContent, '设备编号已存在');
+assert.equal(sn.value, '009901');
+assert.match(element('selected-sn').textContent, /009900/);
+duplicateSn = false; await save();
+assert.equal(writes().at(-1).device_sn, '009901');
+assert.equal(records[0].device_id, created.device_id);
+assert.match(element('selected-sn').textContent, /009901/);
+assert.equal(vm.runInContext('hasDraft()', context), false);
 ''')
 
     # HTTP 环境无 Clipboard API 或授权失败时仍可复制；后备失败必须提示且清理临时节点。
@@ -255,6 +357,8 @@ assert.equal(element('credential-panel').hidden, false);
 assert.equal(element('credential-id').value, created.device_id);
 assert.equal(element('credential').value, created.token);
 assert.equal(element('editor').hidden, false);
+assert.ok(rowButton(0, 'device-sn').textContent.includes(created.device_sn));
+assert.ok(element('selected-sn').textContent.includes(created.device_sn));
 assert.equal(element('settings-fields').hidden, true);
 assert.match(element('editor-message').textContent, /刷新失败/);
 ''')
@@ -265,18 +369,22 @@ assert.match(element('editor-message').textContent, /刷新失败/);
 assert.equal(element('device-empty').hidden, false);
 assert.equal(element('empty-title').textContent, '暂无现场设备');
 records = [
-  {device_id: 'device-alpha', display_name: '研发网关', enabled: true, online: true},
-  {device_id: 'device-beta', display_name: '现场网关', enabled: true, online: false},
+  {device_id: 'device-alpha', display_name: '研发网关', device_sn: '00004567', enabled: true, online: true},
+  {device_id: 'device-beta', display_name: '现场网关', device_sn: '', enabled: true, online: false},
   {device_id: 'device-gamma', display_name: '禁用网关', enabled: false, online: true},
 ];
 await click('refresh'); const requestCount = calls.length;
 assert.equal(element('devices').children.length, 3);
+assert.match(rowButton(1, 'device-sn').textContent, /待补录/);
 assert.deepEqual(['all', 'online', 'offline', 'disabled'].map(state => element(`view-count-${state}`).textContent), ['3', '1', '1', '1']);
 element('device-search').value = '研发'; element('device-search').listeners.input();
 assert.equal(rowName(0), '研发网关');
 assert.equal(element('device-count').textContent, '显示 1 / 3 台设备');
 element('device-search').value = ' DEVICE-BETA '; element('device-search').listeners.input();
 assert.equal(rowName(0), '现场网关');
+element('device-search').value = ' 00004567 '; element('device-search').listeners.input();
+assert.equal(element('devices').children.length, 1);
+assert.equal(rowName(0), '研发网关');
 element('device-search').value = '';
 for (const [state, name] of [['online', '研发网关'], ['offline', '现场网关'], ['disabled', '禁用网关']]) {
   await click(`view-${state}`);
@@ -296,6 +404,7 @@ assert.equal(calls.length, requestCount);
         self.run_scenario(r'''
 await click('open-create');
 element('create-name').value = created.display_name;
+element('create-sn').value = created.device_sn;
 change('create-province', '广东省');
 const form = element('create-form');
 const submit = () => form.listeners.submit({target: form, preventDefault() {}});
@@ -437,6 +546,9 @@ const code = descendants(row).find(child => child.tagName === 'code');
 assert.notEqual(code.textContent, created.device_id);
 assert.equal(code.title, created.device_id);
 const requestCount = calls.length, selectedBefore = vm.runInContext('selected', context);
+element('device-search').value = created.device_id; element('device-search').listeners.input();
+assert.equal(element('devices').children.length, 1);
+assert.ok(rowButton(0, 'manage-device').attributes['aria-label'].includes(created.device_sn));
 await clickRow(0, 'copy-device-id');
 assert.equal(copied.at(-1), created.device_id);
 assert.equal(calls.length, requestCount);
@@ -457,17 +569,21 @@ await assertCleared();
 const initialCalls = calls.length;
 await click('open-create'); assert.equal(element('create-dialog').open, true);
 element('create-name').value = '未提交草稿';
+element('create-sn').value = '0009';
 await click('cancel-create'); assert.equal(element('create-dialog').open, false);
 assert.equal(calls.length, initialCalls);
 await click('open-create'); assert.equal(element('create-name').value, '');
+assert.equal(element('create-sn').value, '');
 element('create-name').value = '  一号网关  '; failCreate = true;
+element('create-sn').value = '  0009  ';
 const form = element('create-form');
 form.listeners.submit({target: form, preventDefault() {}}); await settle();
 assert.equal(element('create-dialog').open, true);
 assert.equal(element('create-name').value, '  一号网关  ');
-assert.equal(element('create-error').textContent, '设备名称已存在');
+assert.equal(element('create-sn').value, '  0009  ');
+assert.equal(element('create-error').textContent, '设备编号已存在');
 assert.equal(element('message').className, 'status-banner error');
-assert.deepEqual(JSON.parse(calls.at(-1).options.body), {display_name: '一号网关'});
+assert.deepEqual(JSON.parse(calls.at(-1).options.body), {display_name: '一号网关', device_sn: '0009'});
 assert.equal(calls.at(-1).options.headers['X-MskDSP-Action'], 'device');
 assert.equal(calls.at(-1).options.credentials, 'same-origin');
 assert.equal(calls.at(-1).options.cache, 'no-store');
@@ -475,6 +591,7 @@ failCreate = false;
 form.listeners.submit({target: form, preventDefault() {}}); await settle();
 assert.equal(element('create-dialog').open, false);
 assert.equal(element('create-name').value, '');
+assert.equal(element('create-sn').value, '');
 assert.equal(element('create-error').textContent, '');
 assert.equal(element('credential').value, created.token);
 await click('open-create'); await click('close-create');
@@ -489,6 +606,7 @@ assert.equal(element('create-dialog').open, false);
         self.run_scenario(r'''
 await click('open-create'); holdCreate = true;
 const form = element('create-form'); element('create-name').value = created.display_name;
+element('create-sn').value = created.device_sn;
 form.listeners.submit({target: form, preventDefault() {}});
 assert.equal(vm.runInContext('busy', context), true);
 assert.equal(element('cancel-create').disabled, true);
@@ -614,6 +732,7 @@ assert.equal(element('editor').hidden, false);
 assert.equal(element('selected-title').textContent, '修改后的名称');
 assert.match(element('editor-message').textContent, /设备设置和权限已保存/);
 await click('delete');
+assert.match(confirmations.at(-1), /编号.*不可复用/);
 assert.equal(element('editor').hidden, true);
 assert.equal(element('devices').children.length, 0);
 assert.equal(vm.runInContext('selected', context), null);
@@ -693,11 +812,12 @@ for (const failure of [true, false]) {
   holdDeviceUpdate = true; failDeviceUpdate = failure; finishDeviceUpdate = null;
   const form = element('edit-form');
   form.listeners.submit({target:form,preventDefault(){}});
-  for (const control of [element('display-name'),element('enabled'),worker,other]) assert.equal(control.disabled,true,'保存期间锁定设备输入');
+  for (const control of [element('display-name'),element('edit-sn'),element('enabled'),worker,other]) assert.equal(control.disabled,true,'保存期间锁定设备输入');
   assert.equal(element('create-name').disabled,false,'设备编辑锁不影响创建表单');
   while (!finishDeviceUpdate) await new Promise(resolve => setImmediate(resolve));
   finishDeviceUpdate(); await settle();
   assert.equal(element('display-name').disabled,false);
+  assert.equal(element('edit-sn').disabled,false);
   assert.equal(element('enabled').disabled,false);
   assert.equal(remoteAccess('worker').disabled,false);
   assert.equal(remoteAccess('other').disabled,failure,'失败保留草稿控件原有禁用状态，成功使用重新渲染的状态');

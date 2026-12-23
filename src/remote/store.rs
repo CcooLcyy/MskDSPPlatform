@@ -12,6 +12,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod nameplate;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("{0}")]
@@ -20,6 +22,8 @@ pub enum StoreError {
     NotFound,
     #[error("设备标识已存在")]
     Conflict,
+    #[error("设备铭牌编号已登记，不能重复使用")]
+    SerialConflict,
     #[error("设备凭据或访问授权无效")]
     Denied,
     #[error("设备存储暂不可用")]
@@ -28,6 +32,7 @@ pub enum StoreError {
 #[derive(Clone, Debug, Serialize)]
 pub struct DeviceRecord {
     pub device_id: String,
+    pub device_sn: String,
     pub display_name: String,
     pub enabled: bool,
     pub created_at: i64,
@@ -38,15 +43,15 @@ pub struct DeviceRecord {
 pub struct NewDevice {
     #[serde(default = "new_device_id")]
     pub device_id: String,
+    #[serde(default)]
+    pub device_sn: String,
     pub display_name: String,
     pub region: Option<DeviceRegion>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceUpdate {
+    pub device_sn: Option<String>,
     pub display_name: String,
     pub enabled: bool,
-    #[serde(default)]
     pub region: RegionUpdate,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,6 +115,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
     };
     Ok(DeviceRecord {
         device_id: r.get(0)?,
+        device_sn: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
         display_name: r.get(1)?,
         enabled: r.get(2)?,
         created_at: r.get(3)?,
@@ -118,8 +124,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
 }
 fn get(db: &Connection, id: &str) -> Result<DeviceRecord, StoreError> {
     db.query_row(
-        "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
-         FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id WHERE d.id=?1",
+        "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district,n.device_sn
+         FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id
+         LEFT JOIN device_nameplates n ON n.device_id=d.id WHERE d.id=?1",
         [id],
         row,
     )
@@ -235,6 +242,7 @@ impl DeviceStore {
             .map_err(storage)?;
             tx.prepare("SELECT device_id,province,city,district FROM device_regions LIMIT 0")
                 .map_err(storage)?;
+            nameplate::initialize(&tx)?;
             tx.commit().map_err(storage)?;
             if let Some(pending) = pending_grant_count {
                 tracing::warn!(pending_grant_count=pending,"设备授权已升级，历史授权已保留待管理员重新确认");
@@ -262,6 +270,7 @@ impl DeviceStore {
         &self,
         input: NewDevice,
         grants: Vec<Grant>,
+        actor: &str,
     ) -> Result<CreatedDevice, StoreError> {
         validate_grants(&grants)?;
         if !valid_service(&input.device_id) {
@@ -273,19 +282,57 @@ impl DeviceStore {
             validate_region(region)?;
         }
         let display = name(&input.display_name)?;
+        let sn = nameplate::normalize(&input.device_sn)?;
+        let id = input.device_id;
+        let actor = actor.to_owned();
         let token = token();
         let hashed = digest(&token);
-        self.run(move|db|{let tx=db.transaction().map_err(storage)?;
-            let count:i64=tx.query_row("SELECT count(*) FROM devices",[],|r|r.get(0)).map_err(storage)?;if count>=10_000{return Err(StoreError::Invalid("设备数量已达到上限".into()))}
-            if get(&tx,&input.device_id).is_ok(){return Err(StoreError::Conflict)}
-            tx.execute("INSERT INTO devices(id,display_name,enabled,token_hash,created_at)VALUES(?1,?2,1,?3,?4)",params![input.device_id,display,hashed,chrono::Utc::now().timestamp_millis()]).map_err(storage)?;
+        self.run(move |db| {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let count: i64 = tx
+                .query_row("SELECT count(*) FROM devices", [], |r| r.get(0))
+                .map_err(storage)?;
+            if count >= 10_000 {
+                return Err(StoreError::Invalid("设备数量已达到上限".into()));
+            }
+            let reserved: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM devices WHERE id=?1)
+                         OR EXISTS(SELECT 1 FROM device_nameplates WHERE device_id=?1)",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .map_err(storage)?;
+            if reserved {
+                return Err(StoreError::Conflict);
+            }
+            let created_at = chrono::Utc::now().timestamp_millis();
+            tx.execute(
+                "INSERT INTO devices(id,display_name,enabled,token_hash,created_at)
+                 VALUES(?1,?2,1,?3,?4)",
+                params![id, display, hashed, created_at],
+            )
+            .map_err(storage)?;
+            nameplate::write(&tx, &id, "", &sn, &actor)?;
             if let Some(region) = &input.region {
-                write_region(&tx, &input.device_id, Some(region))?;
+                write_region(&tx, &id, Some(region))?;
             }
             for grant in grants {
-                tx.execute("INSERT INTO grants(device_id,account_id,allow_grpc,allow_ssh,confirmed)VALUES(?1,?2,?3,?4,1)",params![input.device_id,grant.account_id,grant.allow_grpc,grant.allow_ssh]).map_err(storage)?;
+                tx.execute(
+                    "INSERT INTO grants(device_id,account_id,allow_grpc,allow_ssh,confirmed)
+                     VALUES(?1,?2,?3,?4,1)",
+                    params![id, grant.account_id, grant.allow_grpc, grant.allow_ssh],
+                )
+                .map_err(storage)?;
             }
-            let device=get(&tx,&input.device_id)?;tx.commit().map_err(storage)?;tracing::info!(device_id=%device.device_id,"已创建设备身份");Ok(CreatedDevice{device,token})}).await
+            let device = get(&tx, &id)?;
+            tx.commit().map_err(storage)?;
+            tracing::info!(actor=%actor,device_id=%device.device_id,"已创建设备身份并登记铭牌");
+            Ok(CreatedDevice { device, token })
+        })
+        .await
     }
     pub async fn get(&self, id: &str) -> Result<DeviceRecord, StoreError> {
         let id = id.to_owned();
@@ -295,8 +342,9 @@ impl DeviceStore {
         self.run(|db| {
             let mut query = db
                 .prepare(
-                    "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
+                    "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district,n.device_sn
                      FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id
+                     LEFT JOIN device_nameplates n ON n.device_id=d.id
                      ORDER BY d.created_at DESC,d.id",
                 )
                 .map_err(storage)?;
@@ -308,15 +356,21 @@ impl DeviceStore {
         })
         .await
     }
-    pub async fn update(&self, id: &str, input: DeviceUpdate) -> Result<DeviceRecord, StoreError> {
-        self.update_with_grants(id, input, None).await
+    pub async fn update(
+        &self,
+        id: &str,
+        input: DeviceUpdate,
+        actor: &str,
+    ) -> Result<DeviceRecord, StoreError> {
+        self.update_with_grants(id, input, None, actor).await
     }
-    /// 设备信息、地区及完整授权替换在同一事务提交，任何写入失败均保留原状态。
+    /// 设备信息、铭牌及其审计、地区和授权替换在同一事务提交。
     pub async fn update_with_grants(
         &self,
         id: &str,
         input: DeviceUpdate,
         grants: Option<Vec<Grant>>,
+        actor: &str,
     ) -> Result<DeviceRecord, StoreError> {
         if let Some(grants) = &grants {
             validate_grants(grants)?;
@@ -326,14 +380,25 @@ impl DeviceStore {
         }
         let id = id.to_owned();
         let display = name(&input.display_name)?;
+        let sn = input
+            .device_sn
+            .as_deref()
+            .map(nameplate::normalize)
+            .transpose()?;
+        let actor = actor.to_owned();
         self.run(move |db| {
-            let tx = db.transaction().map_err(storage)?;
-            get(&tx, &id)?;
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let previous = get(&tx, &id)?;
             tx.execute(
                 "UPDATE devices SET display_name=?1,enabled=?2 WHERE id=?3",
                 params![display, input.enabled, id],
             )
             .map_err(storage)?;
+            if let Some(sn) = sn {
+                nameplate::write(&tx, &id, &previous.device_sn, &sn, &actor)?;
+            }
             if let RegionUpdate::Set(region) = &input.region {
                 write_region(&tx, &id, region.as_ref())?;
             }
@@ -350,6 +415,9 @@ impl DeviceStore {
             }
             let device = get(&tx, &id)?;
             tx.commit().map_err(storage)?;
+            if previous.device_sn != device.device_sn {
+                tracing::info!(actor=%actor,device_id=%id,"管理员已更新设备铭牌登记");
+            }
             Ok(device)
         })
         .await
@@ -428,8 +496,9 @@ impl DeviceStore {
         let hashed = digest(token);
         self.run(move |db| {
             db.query_row(
-                "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district
+                "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district,n.device_sn
                  FROM devices d LEFT JOIN device_regions r ON r.device_id=d.id
+                 LEFT JOIN device_nameplates n ON n.device_id=d.id
                  WHERE d.token_hash=?1 AND d.enabled=1",
                 [hashed],
                 row,
@@ -458,9 +527,10 @@ impl DeviceStore {
             let mut query = db
                 .prepare(
                     "SELECT d.id,d.display_name,d.enabled,d.created_at,r.province,r.city,r.district,
-                            g.allow_grpc,g.allow_ssh
+                            n.device_sn,g.allow_grpc,g.allow_ssh
                      FROM devices d JOIN grants g ON d.id=g.device_id
                      LEFT JOIN device_regions r ON r.device_id=d.id
+                     LEFT JOIN device_nameplates n ON n.device_id=d.id
                      WHERE g.account_id=?1 AND g.confirmed=1 AND d.enabled=1
                        AND (g.allow_grpc=1 OR g.allow_ssh=1)
                      ORDER BY d.display_name,d.id",
@@ -472,8 +542,8 @@ impl DeviceStore {
                         row(r)?,
                         Grant {
                             account_id: account.clone(),
-                            allow_grpc: r.get(7)?,
-                            allow_ssh: r.get(8)?,
+                            allow_grpc: r.get(8)?,
+                            allow_ssh: r.get(9)?,
                         },
                     ))
                 })
