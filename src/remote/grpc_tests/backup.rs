@@ -85,6 +85,14 @@ impl Fixture {
             .latest
     }
 
+    async fn backup_devices(&mut self, query: BackupDeviceQuery) -> BackupDeviceList {
+        self.backup
+            .list_backup_devices(request(query, &self.user))
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
     async fn preview(&mut self, choice: &RestoreSelection, token: &str, expected: &[u8]) {
         let mut stream = self
             .backup
@@ -113,6 +121,125 @@ impl Fixture {
             .unwrap();
         assert_eq!(plain, expected);
     }
+}
+
+// 离线同名设备按 ID 分开，多个交错版本只占一个位置，选中后独立查询该机历史。
+#[tokio::test]
+async fn replacement_pages_sources_before_reading_single_device_history() {
+    let mut f = Fixture::start().await;
+    let other = f
+        .store
+        .create(
+            NewDevice {
+                device_id: "east".into(),
+                device_sn: "000123".into(),
+                display_name: "现场".into(),
+                region: None,
+            },
+            vec![Grant {
+                account_id: f.account.clone(),
+                allow_grpc: true,
+                allow_ssh: false,
+            }],
+            "root",
+        )
+        .await
+        .unwrap();
+    let token = f.token.clone();
+    let first = f.upload("field", &token, "", b"A").await;
+    let page = f.backup_devices(Default::default()).await;
+    assert_eq!(page.devices.len(), 1);
+    assert_eq!(page.devices[0].device_id, "field");
+    let east = f.upload("east", &other.token, "", b"X").await;
+    let last = f.upload("field", &token, &first.snapshot_id, b"B").await;
+    let mut query = BackupDeviceQuery {
+        search: " 现场 ".into(),
+        limit: 1,
+        ..Default::default()
+    };
+    let page = f.backup_devices(query.clone()).await;
+    assert!(page.has_more);
+    assert_eq!(page.devices.len(), 1);
+    let source = &page.devices[0];
+    assert_eq!(source.device_id, "field");
+    assert_eq!(source.backup_count, 2);
+    assert_eq!(source.last_backup_at_ms, last.created_at_ms);
+    assert!(!source.retired);
+    query.offset = 1;
+    let second = f.backup_devices(query.clone()).await;
+    assert!(!second.has_more);
+    assert_eq!(second.devices.len(), 1);
+    assert_eq!(second.devices[0].device_id, "east");
+    assert_eq!(second.devices[0].device_sn, "000123");
+    assert_eq!(second.devices[0].last_backup_at_ms, east.created_at_ms);
+    assert_eq!(second.devices[0].backup_count, 1);
+    query.offset = 0;
+    query.exclude_device_id = "field".into();
+    assert_eq!(f.backup_devices(query.clone()).await, second);
+    query.exclude_device_id.clear();
+    for search in ["EAST", "000123"] {
+        query.search = search.into();
+        assert_eq!(f.backup_devices(query.clone()).await, second);
+    }
+    let history = BackupQuery {
+        device_id: source.device_id.clone(),
+        ..Default::default()
+    };
+    let req = request(history, &f.user);
+    let versions = f.backup.list_backups(req).await.unwrap().into_inner();
+    assert_eq!(versions.records, vec![last, first]);
+    // 撤销模块授权后，只有 SSH 权限的来源不能占用列表位置或泄露有下一页。
+    f.store
+        .set_grants(
+            "field",
+            vec![Grant {
+                account_id: f.account.clone(),
+                allow_grpc: false,
+                allow_ssh: true,
+            }],
+        )
+        .await
+        .unwrap();
+    query.search.clear();
+    assert_eq!(f.backup_devices(query).await, second);
+}
+
+#[tokio::test]
+async fn backup_sources_reject_invalid_filters_and_hide_disabled_devices_from_admin() {
+    let mut f = Fixture::start().await;
+    for query in [
+        BackupDeviceQuery {
+            exclude_device_id: "bad id".into(),
+            ..Default::default()
+        },
+        BackupDeviceQuery {
+            search: "x".repeat(257),
+            ..Default::default()
+        },
+    ] {
+        let req = request(query, &f.user);
+        let result = f.backup.list_backup_devices(req).await;
+        assert_eq!(result.unwrap_err().code(), Code::InvalidArgument);
+    }
+    let token = f.token.clone();
+    f.upload("field", &token, "", b"A").await;
+    f.role("admin").await;
+    f.store
+        .update(
+            "field",
+            DeviceUpdate {
+                device_sn: None,
+                display_name: "现场".into(),
+                enabled: false,
+                region: RegionUpdate::Keep,
+            },
+            "root",
+        )
+        .await
+        .unwrap();
+    let page = f.backup_devices(Default::default()).await;
+    assert!(page.devices.is_empty());
+    assert!(!page.has_more);
 }
 
 #[tokio::test]
@@ -178,6 +305,9 @@ async fn bad_frames_wrong_device_and_ssh_only_grants_do_not_create_a_version() {
     }
     let req = direct(BackupQuery::default(), &f.token);
     let result = f.backup.list_backups(req).await;
+    assert_eq!(result.unwrap_err().code(), Code::PermissionDenied);
+    let req = direct(BackupDeviceQuery::default(), &f.token);
+    let result = f.backup.list_backup_devices(req).await;
     assert_eq!(result.unwrap_err().code(), Code::PermissionDenied);
     let other = BackupTarget {
         device_id: "other".into(),
@@ -299,7 +429,19 @@ async fn restore_requires_both_grants_a_current_backup_and_single_use_confirmati
     selection.request_id = "b".repeat(32);
     let req = request(selection.clone(), &f.user);
     assert!(f.backup.prepare_restore(req).await.is_err());
+    let sources = BackupDeviceQuery {
+        exclude_device_id: "replacement".into(),
+        ..Default::default()
+    };
+    let page = f.backup_devices(sources.clone()).await;
+    assert!(page.devices.is_empty());
+    assert!(!page.has_more);
     f.role("admin").await;
+    let page = f.backup_devices(sources).await;
+    assert_eq!(page.devices.len(), 1);
+    assert!(page.devices[0].retired);
+    assert_eq!(page.devices[0].display_name, "现场");
+    assert_eq!(page.devices[0].device_sn, "SN-field");
     f.preview(&selection, &target.token, b"old").await;
     let query = BackupQuery {
         search: "SN-field".into(),
@@ -416,6 +558,13 @@ async fn legacy_device_can_back_up_before_registration_but_only_restore_afterwar
         .await;
     assert!(matches!(reuse, Err(StoreError::Conflict)));
     f.role("admin").await;
+    let query = BackupDeviceQuery {
+        search: "legacy".into(),
+        ..Default::default()
+    };
+    let page = f.backup_devices(query).await;
+    assert_eq!(page.devices.len(), 1);
+    assert!(page.devices[0].device_sn.is_empty());
     let selection = RestoreSelection {
         source_device_id: "legacy".into(),
         snapshot_id: first.snapshot_id,
@@ -439,6 +588,14 @@ async fn legacy_device_can_back_up_before_registration_but_only_restore_afterwar
         )
         .await
         .unwrap();
+    let query = BackupDeviceQuery {
+        search: "0001".into(),
+        ..Default::default()
+    };
+    let page = f.backup_devices(query).await;
+    assert_eq!(page.devices.len(), 1);
+    assert_eq!(page.devices[0].device_sn, "0001");
+    assert_eq!(page.devices[0].display_name, "补录设备");
     let req = request(selection.clone(), &f.user);
     let mut stream = f.backup.prepare_restore(req).await.unwrap().into_inner();
     let first = stream.message().await.unwrap().unwrap();

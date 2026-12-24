@@ -146,6 +146,18 @@ impl BackupService for Backup {
         Ok(Response::new(list))
     }
 
+    async fn list_backup_devices(
+        &self,
+        request: Request<BackupDeviceQuery>,
+    ) -> Result<Response<BackupDeviceList>, Status> {
+        let credential = Credential::read(&request, false)?;
+        let actor = self.actor(&credential).await?;
+        let query = request.into_inner();
+        let lookup = db::run(&self.devices, move |db| db::sources(db, &actor, &query));
+        let list = lookup.await?;
+        Ok(Response::new(list))
+    }
+
     type PrepareRestoreStream = ReceiverStream<Result<BackupFrame, Status>>;
 
     async fn prepare_restore(

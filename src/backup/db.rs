@@ -4,7 +4,9 @@ use super::{
     vault::{Staged, Vault},
 };
 use crate::remote::{
-    proto::{BackupList, BackupQuery, BackupRecord},
+    proto::{
+        BackupDevice, BackupDeviceList, BackupDeviceQuery, BackupList, BackupQuery, BackupRecord,
+    },
     store::{DeviceStore, valid_service},
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -174,6 +176,83 @@ pub(super) fn lookup(
         .map_err(unavailable)
 }
 
+// 设备列表和版本历史共用同一组可见性和搜索条件。?1 留给各自的设备 ID 筛选。
+const LIST_SCOPE: &str = "LEFT JOIN devices d ON b.device_id=d.id
+    LEFT JOIN device_nameplates n ON b.device_id=n.device_id
+    WHERE ((d.id IS NULL AND ?2) OR (d.enabled=1 AND (?2 OR EXISTS(
+        SELECT 1 FROM grants g WHERE g.device_id=b.device_id AND g.account_id=?3
+        AND g.confirmed=1 AND g.allow_grpc=1))))
+    AND (?4='' OR instr(lower(b.device_id),lower(?4))
+         OR instr(lower(n.device_sn),lower(?4))
+         OR instr(lower(COALESCE(d.display_name,b.display_name)),lower(?4)))";
+
+fn page_limit(search: &str, limit: u32) -> Result<u32, Status> {
+    if search.len() > 256 {
+        return Err(Status::invalid_argument("备份查询关键词过长"));
+    }
+    Ok(match limit {
+        0 => 50,
+        n => n.min(100),
+    })
+}
+
+pub(super) fn sources(
+    db: &Connection,
+    actor: &Actor,
+    query: &BackupDeviceQuery,
+) -> Result<BackupDeviceList, Status> {
+    if !query.exclude_device_id.is_empty() && !valid_service(&query.exclude_device_id) {
+        return Err(Status::invalid_argument("设备标识无效"));
+    }
+    let limit = page_limit(&query.search, query.limit)?;
+    // 每个已备份 ID 经 backups_by_device 索引取最后一次提交。先按设备分页，
+    // 再统计当页各机的全部版本，避免扫描每台设备的完整历史或按时间戳猜测先后。
+    let sql = format!(
+        "WITH page AS (
+            SELECT b.seq,b.device_id,COALESCE(n.device_sn,b.device_sn) AS sn,
+                   COALESCE(d.display_name,b.display_name) AS name,b.created_at_ms,
+                   d.id IS NULL AS retired
+            FROM device_backup_ids i
+            JOIN config_backups b ON b.seq=(
+                SELECT seq FROM config_backups WHERE device_id=i.device_id
+                ORDER BY seq DESC LIMIT 1)
+            {LIST_SCOPE}
+            AND (?1='' OR b.device_id<>?1)
+            ORDER BY b.seq DESC LIMIT ?5 OFFSET ?6
+         )
+         SELECT p.device_id,p.sn,p.name,p.created_at_ms,p.retired,
+                (SELECT COUNT(*) FROM config_backups WHERE device_id=p.device_id)
+         FROM page p ORDER BY p.seq DESC"
+    );
+    let mut stmt = db.prepare(&sql).map_err(unavailable)?;
+    let rows = stmt
+        .query_map(
+            params![
+                query.exclude_device_id,
+                actor.admin,
+                actor.id,
+                query.search.trim(),
+                limit + 1,
+                query.offset,
+            ],
+            |row| {
+                Ok(BackupDevice {
+                    device_id: row.get(0)?,
+                    device_sn: row.get(1)?,
+                    display_name: row.get(2)?,
+                    last_backup_at_ms: row.get(3)?,
+                    retired: row.get(4)?,
+                    backup_count: row.get(5)?,
+                })
+            },
+        )
+        .map_err(unavailable)?;
+    let mut devices = rows.collect::<Result<Vec<_>, _>>().map_err(unavailable)?;
+    let has_more = devices.len() > limit as usize;
+    devices.truncate(limit as usize);
+    Ok(BackupDeviceList { devices, has_more })
+}
+
 pub(super) fn list(
     db: &Connection,
     actor: &Actor,
@@ -182,25 +261,12 @@ pub(super) fn list(
     if !query.device_id.is_empty() {
         source_sn(db, actor, &query.device_id)?;
     }
-    if query.search.len() > 256 {
-        return Err(Status::invalid_argument("备份查询关键词过长"));
-    }
-    let limit = match query.limit {
-        0 => 50,
-        n => n.min(100),
-    };
+    let limit = page_limit(&query.search, query.limit)?;
     let sql = format!(
         "SELECT {COLUMNS},n.device_sn,d.display_name,d.id IS NULL
          FROM config_backups b
-         LEFT JOIN devices d ON b.device_id=d.id
-         LEFT JOIN device_nameplates n ON b.device_id=n.device_id
-         WHERE (?1='' OR b.device_id=?1)
-           AND ((d.id IS NULL AND ?2) OR (d.enabled=1 AND (?2 OR EXISTS(
-              SELECT 1 FROM grants g WHERE g.device_id=b.device_id AND g.account_id=?3
-              AND g.confirmed=1 AND g.allow_grpc=1))))
-           AND (?4='' OR instr(lower(b.device_id),lower(?4))
-                OR instr(lower(n.device_sn),lower(?4))
-                OR instr(lower(COALESCE(d.display_name,b.display_name)),lower(?4)))
+         {LIST_SCOPE}
+         AND (?1='' OR b.device_id=?1)
          ORDER BY b.seq DESC LIMIT ?5 OFFSET ?6"
     );
     let mut stmt = db.prepare(&sql).map_err(unavailable)?;
