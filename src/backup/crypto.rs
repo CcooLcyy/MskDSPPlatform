@@ -1,4 +1,4 @@
-//! 三种传输用途分别派生密钥。平台存储只使用独立的主密钥。
+//! 上传、恢复、许可和按需获取附加配置分别派生密钥。平台存储只使用独立的主密钥。
 use ring::{
     aead, hmac,
     rand::{SecureRandom, SystemRandom},

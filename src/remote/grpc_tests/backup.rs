@@ -4,6 +4,8 @@ use prost::Message;
 use ring::{aead, hmac};
 use sha2::{Digest, Sha256};
 
+mod supplement;
+
 fn direct<T>(body: T, token: &str) -> Request<T> {
     let mut req = request(body, token);
     req.metadata_mut()
@@ -27,6 +29,18 @@ fn cipher(key: hmac::Tag) -> aead::LessSafeKey {
 }
 
 fn frames(token: &str, id: &str, base: &str, data: &[u8]) -> Vec<BackupFrame> {
+    snapshot_frames(token, id, base, data, 1, "", "")
+}
+
+fn snapshot_frames(
+    token: &str,
+    id: &str,
+    base: &str,
+    data: &[u8],
+    schema_version: u32,
+    address_state: &str,
+    device_state: &str,
+) -> Vec<BackupFrame> {
     let nonce: [u8; 12] = uuid::Uuid::new_v4().as_bytes()[..12].try_into().unwrap();
     let mut header = BackupHeader {
         purpose: "upload".into(),
@@ -35,7 +49,9 @@ fn frames(token: &str, id: &str, base: &str, data: &[u8]) -> Vec<BackupFrame> {
         sha256: sha(data),
         byte_count: data.len() as u64,
         section_count: 0,
-        schema_version: 1,
+        schema_version,
+        address_state: address_state.into(),
+        device_state: device_state.into(),
         base_id: base.into(),
         ..Default::default()
     }
@@ -93,7 +109,12 @@ impl Fixture {
             .into_inner()
     }
 
-    async fn preview(&mut self, choice: &RestoreSelection, token: &str, expected: &[u8]) {
+    async fn preview(
+        &mut self,
+        choice: &RestoreSelection,
+        token: &str,
+        expected: &[u8],
+    ) -> BackupHeader {
         let mut stream = self
             .backup
             .prepare_restore(request(choice.clone(), &self.user))
@@ -120,6 +141,7 @@ impl Fixture {
             .open_in_place(nonce, aead::Aad::from(first.header), &mut body)
             .unwrap();
         assert_eq!(plain, expected);
+        header
     }
 }
 
@@ -385,6 +407,7 @@ async fn restore_requires_both_grants_a_current_backup_and_single_use_confirmati
         confirmed: true,
         confirm_replacement: true,
         include_network: false,
+        ..Default::default()
     };
     let req = request(confirm.clone(), &f.user);
     let denied = f.backup.authorize_restore(req).await.unwrap_err();

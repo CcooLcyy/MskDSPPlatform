@@ -1,4 +1,6 @@
-use super::{Backup, Credential, IDLE, MAX_BYTES, MAX_FRAME, MAX_HEADER, TOTAL, crypto, db, hex};
+use super::{
+    Backup, Credential, IDLE, MAX_BYTES, MAX_FRAME, MAX_HEADER, TOTAL, crypto, db, hex, vertical,
+};
 use crate::remote::proto::{backup_service_server::BackupService, *};
 use prost::Message;
 use std::time::Duration;
@@ -14,7 +16,7 @@ fn header(first: &BackupFrame) -> Result<BackupHeader, Status> {
     let head = BackupHeader::decode(first.header.as_slice())
         .map_err(|_| Status::invalid_argument("配置备份头部无法解析"))?;
     if head.purpose != "upload"
-        || head.schema_version != 1
+        || !vertical::valid_states(head.schema_version, &head.address_state, &head.device_state)
         || !hex(&head.sha256, 64)
         || !(1..=MAX_BYTES).contains(&head.byte_count)
         || head.nonce.len() != 12
@@ -109,6 +111,8 @@ impl BackupService for Backup {
             created_at_ms: chrono::Utc::now().timestamp_millis(),
             via: via.into(),
             retired: false,
+            address_state: head.address_state,
+            device_state: head.device_state,
         };
         let vault = self.vault()?;
         // 限额随大块内存进入阻塞任务，取消 RPC 时不能提前释放正在使用的名额。
@@ -122,6 +126,7 @@ impl BackupService for Backup {
                 &mut body,
                 &record.sha256,
             )?;
+            vertical::validate(&record, &body)?;
             let staged = vault.stage(&record, &mut body)?;
             Ok::<_, Status>((identity, record, staged))
         })
@@ -166,6 +171,17 @@ impl BackupService for Backup {
     ) -> Result<Response<Self::PrepareRestoreStream>, Status> {
         let credential = Credential::read(&request, false)?;
         let stream = self.prepare(credential, request.into_inner()).await?;
+        Ok(Response::new(stream))
+    }
+
+    type GetRestoreSupplementStream = ReceiverStream<Result<BackupFrame, Status>>;
+
+    async fn get_restore_supplement(
+        &self,
+        request: Request<RestoreSupplementRequest>,
+    ) -> Result<Response<Self::GetRestoreSupplementStream>, Status> {
+        let credential = Credential::read(&request, false)?;
+        let stream = self.supplement(credential, request.into_inner()).await?;
         Ok(Response::new(stream))
     }
 

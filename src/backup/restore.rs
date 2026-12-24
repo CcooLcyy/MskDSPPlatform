@@ -1,13 +1,15 @@
-//! 平台仅为目标设备重封装选定版本。预演与一次性许可绑定同一账号会话和设备凭据。
+//! 整份配置仅为目标设备重封装。预演、附加范围与一次性许可绑定同一会话和设备凭据。
 use super::{Actor, Backup, Credential, IDLE, MAX_FRAME, MAX_HEADER, TOTAL, crypto, db, hex};
 use crate::remote::{proto::*, store::valid_service};
 use prost::Message;
 use rusqlite::Connection;
 use std::time::Instant;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use zeroize::Zeroizing;
+
+mod supplement;
 
 pub(super) struct Pending {
     choice: RestoreSelection,
@@ -17,6 +19,7 @@ pub(super) struct Pending {
     target_key_tag: String,
     created: Instant,
     used: bool,
+    supplement: Option<supplement::Binding>,
 }
 
 struct Context {
@@ -27,6 +30,12 @@ struct Context {
 
 fn stale() -> Status {
     Status::failed_precondition("恢复预演已失效，请重新预演并确认")
+}
+
+fn current_backup(db: &Connection, choice: &RestoreSelection) -> Result<BackupRecord, Status> {
+    db::lookup(db, &choice.target_device_id, None)?
+        .filter(|record| record.sha256 == choice.current_sha256)
+        .ok_or_else(|| Status::failed_precondition("请先完整备份目标设备当前配置"))
 }
 
 fn context(db: &Connection, actor: &Actor, choice: &RestoreSelection) -> Result<Context, Status> {
@@ -94,6 +103,31 @@ async fn transmit(tx: &Sender, header: Vec<u8>, body: &[u8]) -> Result<(), Statu
     Ok(())
 }
 
+// 传输完成之前不能签发恢复许可。大块内存和信号量一同交给传输任务。
+fn stream(
+    slot: OwnedSemaphorePermit,
+    created: Instant,
+    header: Vec<u8>,
+    body: Zeroizing<Vec<u8>>,
+    complete: impl FnOnce() -> Result<(), Status> + Send + 'static,
+) -> ReceiverStream<Result<BackupFrame, Status>> {
+    let (tx, rx) = mpsc::channel(2);
+    tokio::spawn(async move {
+        let _slot = slot;
+        let remaining = TOTAL.saturating_sub(created.elapsed());
+        let transfer = tokio::time::timeout(remaining, transmit(&tx, header, &body)).await;
+        let result = match transfer {
+            Ok(Ok(())) => complete(),
+            Ok(Err(status)) => Err(status),
+            Err(_) => Err(Status::deadline_exceeded("配置恢复传输超时")),
+        };
+        if let Err(status) = result {
+            let _ = tx.send_timeout(Err(status), IDLE).await;
+        }
+    });
+    ReceiverStream::new(rx)
+}
+
 impl Backup {
     fn remember(&self, pending: Pending) -> Result<(), Status> {
         let mut previews = self.previews.lock().map_err(|_| stale())?;
@@ -135,6 +169,8 @@ impl Backup {
             restore: Some(choice.clone()),
             source_sn: ctx.source_sn.clone(),
             target_sn: ctx.target.sn.clone(),
+            address_state: ctx.source.address_state.clone(),
+            device_state: ctx.source.device_state.clone(),
         }
         .encode_to_vec();
         if header.len() > MAX_HEADER {
@@ -157,6 +193,7 @@ impl Backup {
             target_key_tag: crypto::digest(ctx.target.verifier.as_bytes()),
             created,
             used: false,
+            supplement: None,
         };
         let pending = db::run(&self.devices, move |db| {
             let current = context(db, &actor, &pending.choice)?;
@@ -166,23 +203,10 @@ impl Backup {
             Ok(pending)
         })
         .await?;
-        let (tx, rx) = mpsc::channel(2);
         let service = self.clone();
-        tokio::spawn(async move {
-            let _slot = slot;
-            let remaining = TOTAL.saturating_sub(created.elapsed());
-            let transfer = tokio::time::timeout(remaining, transmit(&tx, header, &body)).await;
-            // 只有整份密文进入有界发送队列后，许可接口才接受对应挑战。
-            let result = match transfer {
-                Ok(Ok(())) => service.remember(pending),
-                Ok(Err(status)) => Err(status),
-                Err(_) => Err(Status::deadline_exceeded("配置恢复传输超时")),
-            };
-            if let Err(status) = result {
-                let _ = tx.send_timeout(Err(status), IDLE).await;
-            }
-        });
-        Ok(ReceiverStream::new(rx))
+        Ok(stream(slot, created, header, body, move || {
+            service.remember(pending)
+        }))
     }
 
     fn check(
@@ -201,10 +225,8 @@ impl Backup {
         {
             return Err(stale());
         }
-        drop(previews);
-        let current = db::lookup(db, &choice.target_device_id, None)?
-            .filter(|record| record.sha256 == choice.current_sha256)
-            .ok_or_else(|| Status::failed_precondition("请先完整备份目标设备当前配置"))?;
+        let current = current_backup(db, choice)?;
+        preview.verify_scope(db, actor, confirmation, &ctx.source, &current)?;
         Ok((ctx, current))
     }
 
@@ -261,6 +283,8 @@ impl Backup {
                 snapshot_id = %choice.snapshot_id,
                 target_id = %choice.target_device_id,
                 include_network = confirmation.include_network,
+                include_dispatch = confirmation.include_dispatch,
+                include_vertical = confirmation.include_vertical,
                 replacement,
                 "已签发设备配置恢复许可"
             );

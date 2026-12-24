@@ -20,6 +20,7 @@ mod db;
 mod grpc;
 mod restore;
 mod vault;
+mod vertical;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_HEADER: usize = 4096;

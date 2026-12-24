@@ -63,6 +63,23 @@ pub(super) fn initialize(
          CREATE INDEX IF NOT EXISTS backups_by_device ON config_backups(device_id,seq DESC);",
     )
     .map_err(unavailable)?;
+    // 旧密文的认证数据是原始 BackupRecord。新增字符串缺省为空，protobuf 跳过空值，
+    // 升级后仍以相同字节验证旧版本，无需改写历史密文。
+    for field in ["address_state", "device_state"] {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('config_backups') WHERE name=?1)",
+                [field],
+                |row| row.get(0),
+            )
+            .map_err(unavailable)?;
+        if !exists {
+            tx.execute_batch(&format!(
+                "ALTER TABLE config_backups ADD COLUMN {field} TEXT NOT NULL DEFAULT '';"
+            ))
+            .map_err(unavailable)?;
+        }
+    }
     let key_sql = "SELECT verifier FROM config_backup_key WHERE id=1";
     let expected: Option<Vec<u8>> = tx
         .query_row(key_sql, [], |r| r.get(0))
@@ -142,8 +159,28 @@ pub(super) fn source_sn(db: &Connection, actor: &Actor, id: &str) -> Result<Stri
     Ok(access(db, actor, id)?.sn)
 }
 
+// 调用方已核对设备及模块权限。附加恢复还要求独立的维护授权，设备凭据不可代替账号。
+pub(super) fn maintenance(db: &Connection, actor: &Actor, id: &str) -> Result<(), Status> {
+    if !actor.direct && actor.admin {
+        return Ok(());
+    }
+    let granted = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM grants WHERE device_id=?1 AND account_id=?2
+             AND confirmed=1 AND allow_grpc=1 AND allow_ssh=1)",
+            params![id, actor.id],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(unavailable)?;
+    if actor.direct || !granted {
+        return Err(Status::permission_denied("附加恢复需要双方设备的维护权限"));
+    }
+    Ok(())
+}
+
 const COLUMNS: &str = "b.snapshot_id,b.device_id,b.device_sn,b.display_name,b.sha256,
-    b.byte_count,b.section_count,b.schema_version,b.created_at_ms,b.via";
+    b.byte_count,b.section_count,b.schema_version,b.created_at_ms,b.via,
+    b.address_state,b.device_state";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<BackupRecord> {
     Ok(BackupRecord {
@@ -158,6 +195,8 @@ fn record(row: &Row<'_>) -> rusqlite::Result<BackupRecord> {
         created_at_ms: row.get(8)?,
         via: row.get(9)?,
         retired: false,
+        address_state: row.get(10)?,
+        device_state: row.get(11)?,
     })
 }
 
@@ -282,11 +321,11 @@ pub(super) fn list(
             ],
             |row| {
                 let mut item = record(row)?;
-                item.retired = row.get(12)?;
-                if let Some(sn) = row.get(10)? {
+                item.retired = row.get(14)?;
+                if let Some(sn) = row.get(12)? {
                     item.device_sn = sn;
                 }
-                if let Some(name) = row.get(11)? {
+                if let Some(name) = row.get(13)? {
                     item.display_name = name;
                 }
                 Ok(item)
@@ -323,6 +362,14 @@ impl Backup {
             let latest = lookup(&tx, &record.device_id, None)?;
             if let Some(last) = &latest {
                 if last.sha256 == record.sha256 {
+                    if last.schema_version != record.schema_version
+                        || last.address_state != record.address_state
+                        || last.device_state != record.device_state
+                        || last.section_count != record.section_count
+                        || last.byte_count != record.byte_count
+                    {
+                        return Err(Status::invalid_argument("相同摘要的备份元数据不一致"));
+                    }
                     vault.file(last)?;
                     return Ok(current.render(last.clone()));
                 }
@@ -338,8 +385,9 @@ impl Backup {
             .map_err(unavailable)?;
             tx.execute(
                 "INSERT INTO config_backups(snapshot_id,device_id,device_sn,display_name,
-                 sha256,byte_count,section_count,schema_version,created_at_ms,via,actor)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                 sha256,byte_count,section_count,schema_version,created_at_ms,via,actor,
+                 address_state,device_state)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                 params![
                     record.snapshot_id,
                     record.device_id,
@@ -352,6 +400,8 @@ impl Backup {
                     record.created_at_ms,
                     record.via,
                     actor.id,
+                    record.address_state,
+                    record.device_state,
                 ],
             )
             .map_err(unavailable)?;
@@ -361,6 +411,9 @@ impl Backup {
                 device_id = %record.device_id,
                 snapshot_id = %record.snapshot_id,
                 via = %record.via,
+                schema = record.schema_version,
+                address_state = %record.address_state,
+                device_state = %record.device_state,
                 actor = %actor.id,
                 "设备配置备份已保存"
             );
