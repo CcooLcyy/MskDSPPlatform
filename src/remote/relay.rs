@@ -5,6 +5,7 @@ use super::{
 };
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{Status, Streaming};
 const BLOCK: Duration = Duration::from_secs(30);
@@ -176,7 +177,7 @@ pub async fn run(
     result
 }
 async fn pump(
-    mut inbound: Streaming<TunnelFrame>,
+    mut inbound: impl Stream<Item = Result<TunnelFrame, Status>> + Unpin,
     outbound: &FrameSender,
     cancel: &CancellationToken,
     id: &str,
@@ -186,7 +187,7 @@ async fn pump(
     let mut half = false;
     let mut progress = DirectionProgress::new(id, direction, outbound);
     loop {
-        let input = match inbound.message().await {
+        let input = match inbound.next().await.transpose() {
             Ok(input) => input,
             Err(error) => {
                 progress.end_reason = "接收失败";

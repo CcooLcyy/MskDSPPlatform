@@ -366,6 +366,27 @@ assert.equal(element('settings-fields').hidden, true);
 assert.match(element('editor-message').textContent, /刷新失败/);
 ''')
 
+    # 一台设备切换通道时更新来源，仍只计一台，离线或禁用时不得残留上次来源。
+    def test_online_device_reports_only_its_current_access_path(self):
+        self.run_scenario(r'''
+const device = {device_id: 'field', display_name: '现场', device_sn: '001', enabled: true, online: true};
+records = [device];
+const status = () => rowButton(0, 'device-status').textContent;
+await click('refresh');
+assert.equal(status(), '在线 · 远程模块');
+device.via_relay = true;
+await click('refresh');
+assert.equal(status(), '在线 · 上位机中继');
+assert.equal(element('view-count-online').textContent, '1');
+assert.equal(element('devices').children.length, 1);
+device.online = false;
+await click('refresh');
+assert.equal(status(), '离线');
+device.enabled = false;
+await click('refresh');
+assert.equal(status(), '已禁用');
+''')
+
     # 搜索和状态筛选仅处理已有列表，已禁用设备不能误计为在线或离线。
     def test_search_status_filter_and_empty_states(self):
         self.run_scenario(r'''

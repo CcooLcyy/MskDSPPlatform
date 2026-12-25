@@ -121,6 +121,7 @@ struct View {
     #[serde(flatten)]
     device: DeviceRecord,
     online: bool,
+    via_relay: bool,
     services: Vec<String>,
     agent_version: String,
 }
@@ -129,9 +130,16 @@ async fn view(state: &DeviceState, device: DeviceRecord) -> View {
     View {
         device,
         online: live.is_some(),
+        via_relay: live.as_ref().is_some_and(|d| d.field.is_some()),
         services: live
             .as_ref()
-            .map(|d| d.services.clone())
+            .map(|d| {
+                d.services
+                    .iter()
+                    .filter(|name| !uses_ssh_permission(name) || d.allow_maintenance())
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default(),
         agent_version: live.map(|d| d.agent_version).unwrap_or_default(),
     }

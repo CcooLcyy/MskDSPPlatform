@@ -192,6 +192,7 @@ impl PlatformRuntime {
                 .add_service(template_catalog.server())
                 .add_service(backup.server())
                 .add_service(crate::remote::proto::device_access_service_server::DeviceAccessServiceServer::new(remote.clone()).max_decoding_message_size(128 * 1024))
+                .add_service(crate::remote::proto::field_relay_service_server::FieldRelayServiceServer::new(remote.clone()).max_decoding_message_size(128 * 1024))
                 .add_service(crate::remote::proto::remote_access_service_server::RemoteAccessServiceServer::new(remote).max_decoding_message_size(128 * 1024))
                 .add_service(
                     crate::software::grpc::SoftwarePublishServiceServer::new(software_publisher)

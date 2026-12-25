@@ -460,7 +460,8 @@ function deviceSelection(device){
 function deviceStatus(device){return !device.enabled?'disabled':device.online?'online':'offline';}
 function updateStatusBadge(badge,device){
   const status=deviceStatus(device);
-  badge.className=`device-status ${status}`;badge.textContent=statusLabels[status];
+  badge.className=`device-status ${status}`;
+  badge.textContent=status==='online'?`在线 · ${device.via_relay?'上位机中继':'远程模块'}`:statusLabels[status];
 }
 function openDevice(device,control){
   if(busy)return;

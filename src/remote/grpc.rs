@@ -1,6 +1,6 @@
 //! 平台远程访问入口；控制流与各隧道独立，业务字节不解析、不记录。
 use super::{
-    hub::{FrameSender, Hub, LiveDevice, Peer, Pending},
+    hub::{FrameSender, Hub, Incoming, LiveDevice, MAX_DEVICES, Peer, PeerAuth, Pending},
     proto::*,
     relay::{self, send},
     response::ResponseStream,
@@ -12,21 +12,23 @@ use crate::{
 };
 use std::{
     pin::Pin,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{mpsc, oneshot};
-use tokio_stream::{Stream, wrappers::ReceiverStream};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio_stream::{Stream, StreamExt, wrappers::ReceiverStream};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
-const QUEUE: usize = 8;
+use zeroize::Zeroizing;
+pub(super) const QUEUE: usize = 8;
 const FIRST: Duration = Duration::from_secs(10);
 const ATTACH: Duration = Duration::from_secs(15);
 const DEVICE_HEARTBEAT_INTERVAL_SECONDS: u32 = 5;
 const DEVICE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TUNNELS_PER_DEVICE: usize = 64;
-type Output<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
+pub(super) type Output<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 #[cfg(test)]
 #[path = "grpc_heartbeat_tests.rs"]
@@ -36,6 +38,7 @@ pub struct RemoteService {
     pub store: DeviceStore,
     pub clients: ClientAuth,
     pub hub: Hub,
+    pub(super) relay_handshakes: Arc<Semaphore>,
     #[cfg(test)]
     pub(super) wait_for_open_frame_without_deadline: bool,
 }
@@ -45,6 +48,7 @@ impl RemoteService {
             store,
             clients,
             hub,
+            relay_handshakes: Arc::new(Semaphore::new(MAX_DEVICES)),
             #[cfg(test)]
             wait_for_open_frame_without_deadline: false,
         }
@@ -99,7 +103,9 @@ pub(crate) fn bearer<T>(request: &Request<T>) -> Result<String, &'static str> {
         .map(str::to_owned)
         .ok_or("访问凭据格式不正确")
 }
-async fn first<T: prost::Message + Default>(input: &mut Streaming<T>) -> Result<T, Status> {
+pub(super) async fn first<T: prost::Message + Default>(
+    input: &mut Streaming<T>,
+) -> Result<T, Status> {
     tokio::time::timeout(FIRST, input.message())
         .await
         .map_err(|_| Status::deadline_exceeded("首帧等待超时"))??
@@ -113,6 +119,33 @@ fn services(input: Vec<String>) -> Result<Vec<String>, &'static str> {
     input.sort();
     input.dedup();
     Ok(input)
+}
+pub(super) fn checked_hello(id: &str, hello: DeviceHello) -> Result<(String, Vec<String>), Status> {
+    if hello.device_id != id {
+        return Err(Status::permission_denied("设备身份与凭据不匹配"));
+    }
+    if hello.agent_version.len() > 128 || hello.agent_version.chars().any(char::is_control) {
+        return Err(Status::invalid_argument("设备版本标识无效"));
+    }
+    let names = services(hello.services).map_err(Status::invalid_argument)?;
+    Ok((hello.agent_version, names))
+}
+
+pub(super) fn welcome(connection: &str) -> PlatformMessage {
+    PlatformMessage {
+        payload: Some(platform_message::Payload::Welcome(DeviceWelcome {
+            connection_id: connection.to_owned(),
+            heartbeat_interval_seconds: DEVICE_HEARTBEAT_INTERVAL_SECONDS,
+        })),
+    }
+}
+
+pub(super) fn heartbeat_ack() -> PlatformMessage {
+    PlatformMessage {
+        payload: Some(platform_message::Payload::HeartbeatAck(
+            DeviceHeartbeatAck {},
+        )),
+    }
 }
 #[tonic::async_trait]
 impl device_access_service_server::DeviceAccessService for RemoteService {
@@ -134,41 +167,30 @@ impl device_access_service_server::DeviceAccessService for RemoteService {
         };
         // 首帧等待期间凭据可能已被轮换或禁用，注册前再次验证。
         self.store.authenticate(&token).await.map_err(storage)?;
-        if hello.device_id != identity.device_id {
-            return Err(Status::permission_denied("设备身份与凭据不匹配"));
-        }
-        if hello.agent_version.len() > 128 || hello.agent_version.chars().any(char::is_control) {
-            return Err(Status::invalid_argument("设备版本标识无效"));
-        }
-        let service_names = services(hello.services).map_err(Status::invalid_argument)?;
+        let (agent_version, services) = checked_hello(&identity.device_id, hello)?;
         let (tx, rx) = mpsc::channel(QUEUE);
         let (finish, terminal) = oneshot::channel();
         let cancel = CancellationToken::new();
         let connection_id = Uuid::new_v4().to_string();
-        {
-            let mut registry = self.hub.0.lock().await;
-            if registry.devices.contains_key(&identity.device_id) {
-                return Err(Status::already_exists("设备已经在线"));
-            }
-            if registry.devices.len() >= 10_000 {
-                return Err(Status::resource_exhausted("在线设备数已达上限"));
-            }
-            registry.devices.insert(
-                identity.device_id.clone(),
+        self.hub
+            .register(
+                &identity.device_id,
                 LiveDevice {
                     connection_id: connection_id.clone(),
-                    services: service_names,
-                    agent_version: hello.agent_version,
+                    services,
+                    agent_version,
                     outbound: tx.clone(),
                     cancel: cancel.clone(),
+                    field: None,
                 },
-            );
-        }
+                welcome(&connection_id),
+            )
+            .await?;
         let service = self.clone();
         tokio::spawn(async move {
             tracing::info!(device_id=%identity.device_id,%connection_id,"设备控制连接已建立");
             let result = tokio::select! {
-             result=service.control(&identity.device_id,&connection_id,&mut inbound,&tx,&cancel)=>result,
+             result=service.receive_control(&identity.device_id,&connection_id,&mut inbound,&tx,&cancel)=>result,
              error=service.monitor_device(&token)=>Err(error),
             };
             service
@@ -197,18 +219,41 @@ impl device_access_service_server::DeviceAccessService for RemoteService {
             _ => return Err(Status::invalid_argument("隧道第一帧必须为 attach")),
         };
         self.store.authenticate(&token).await.map_err(storage)?;
+        let rx = self
+            .attach_peer(
+                &identity.device_id,
+                PeerAuth::Device(Zeroizing::new(token)),
+                attach,
+                Box::pin(inbound),
+            )
+            .await?;
+        Ok(Response::new(Box::pin(rx)))
+    }
+}
+
+impl RemoteService {
+    pub(super) async fn attach_peer(
+        &self,
+        device_id: &str,
+        auth: PeerAuth,
+        attach: TunnelAttach,
+        inbound: Incoming<TunnelFrame>,
+    ) -> Result<ReceiverStream<Result<TunnelFrame, Status>>, Status> {
         let mut registry = self.hub.0.lock().await;
-        let connection = registry
+        let live = registry
             .devices
-            .get(&identity.device_id)
-            .map(|d| d.connection_id.clone())
+            .get(device_id)
+            .filter(|live| auth.accepts(live) && !live.cancel.is_cancelled())
+            .cloned()
             .ok_or_else(|| Status::permission_denied("设备控制连接已失效"))?;
         let pending = registry
             .tunnels
             .get_mut(&attach.tunnel_id)
             .ok_or_else(|| Status::permission_denied("隧道票据无效"))?;
-        if pending.device_id != identity.device_id
-            || pending.connection_id != connection
+        if pending.device_id != device_id
+            || pending.connection_id != live.connection_id
+            || (uses_ssh_permission(&pending.service) && !live.allow_maintenance())
+            || !live.services.contains(&pending.service)
             || pending.created.elapsed() > ATTACH
             || pending
                 .ticket
@@ -228,10 +273,10 @@ impl device_access_service_server::DeviceAccessService for RemoteService {
             .send(Ok(Peer {
                 inbound,
                 outbound: tx,
-                token,
+                auth,
             }))
             .map_err(|_| Status::cancelled("上位机已取消隧道"))?;
-        Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+        Ok(ReceiverStream::new(rx))
     }
 }
 #[tonic::async_trait]
@@ -272,6 +317,8 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
         let mut devices = Vec::with_capacity(records.len());
         for (record, grant) in records {
             let live = self.hub.snapshot(&record.device_id).await;
+            let allow_ssh =
+                grant.allow_ssh && live.as_ref().is_none_or(LiveDevice::allow_maintenance);
             let names = live
                 .as_ref()
                 .map(|d| {
@@ -279,7 +326,7 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                         .iter()
                         .filter(|s| {
                             if uses_ssh_permission(s) {
-                                grant.allow_ssh
+                                allow_ssh
                             } else {
                                 grant.allow_grpc
                             }
@@ -294,8 +341,9 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                 display_name: record.display_name,
                 online: live.is_some(),
                 allow_grpc: grant.allow_grpc,
-                allow_ssh: grant.allow_ssh,
+                allow_ssh,
                 services: names,
+                via_relay: live.as_ref().is_some_and(|d| d.field.is_some()),
                 agent_version: live.map(|d| d.agent_version).unwrap_or_default(),
             });
         }
@@ -323,6 +371,15 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
         if open.service == "vertical-security" {
             tracing::info!(device_id=%open.device_id, "固定纵密通路已通过维护权限校验，准备转发管理连接");
         }
+        // 对现场账号做独立检查。等待数据库期间发生换路时，禁止把本次请求交给新连接。
+        let selected = self
+            .hub
+            .snapshot(&open.device_id)
+            .await
+            .ok_or_else(|| Status::unavailable("设备当前离线"))?;
+        if let Some(field) = &selected.field {
+            field.check(self, Some(&open.service)).await?;
+        }
         let id = Uuid::new_v4().to_string();
         let ticket = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let (attach_tx, attach_rx) = oneshot::channel();
@@ -333,8 +390,9 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
             let live = registry
                 .devices
                 .get(&open.device_id)
+                .filter(|live| live.connection_id == selected.connection_id)
                 .cloned()
-                .ok_or_else(|| Status::unavailable("设备当前离线"))?;
+                .ok_or_else(|| Status::unavailable("设备已离线或接入通道已更换"))?;
             if !live.services.contains(&open.service) {
                 return Err(Status::not_found("设备未开放指定服务"));
             }
@@ -353,6 +411,7 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                 Pending {
                     device_id: open.device_id.clone(),
                     connection_id: live.connection_id.clone(),
+                    service: open.service.clone(),
                     ticket: ticket.clone(),
                     created,
                     attach: Some(attach_tx),
@@ -372,14 +431,26 @@ impl remote_access_service_server::RemoteAccessService for RemoteService {
                 )
                 .await
                 .map_err(|_| Status::deadline_exceeded("设备建立隧道超时"))??;
+                let device_token = match &peer.auth {
+                    PeerAuth::Device(value) => Some(value.as_str()),
+                    PeerAuth::Relay(field) => {
+                        field.check(&service, Some(&open.service)).await?;
+                        None
+                    }
+                };
                 service
-                    .authorized(&open, &user.account.id, &token, Some(&peer.token))
+                    .authorized(&open, &user.account.id, &token, device_token)
                     .await?;
+                if live.cancel.is_cancelled() {
+                    return Err(Status::unavailable("设备控制连接已断开"));
+                }
                 relay::run(&id, upper, &tx, peer, &live.cancel).await
             };
             let result = tokio::select! {
+                biased;
+                _ = live.cancel.cancelled() => Err(Status::unavailable("设备控制连接已断开")),
                 result = work => result,
-                error = service.monitor_user(&open, &user.account.id, &token) => Err(error),
+                error = service.monitor_user(&open, &user.account.id, &token, &live) => Err(error),
             };
             service.hub.0.lock().await.tunnels.remove(&id);
             if let Err(error) = &result {
@@ -403,7 +474,13 @@ impl RemoteService {
             }
         }
     }
-    async fn monitor_user(&self, open: &TunnelOpen, account: &str, token: &str) -> Status {
+    async fn monitor_user(
+        &self,
+        open: &TunnelOpen,
+        account: &str,
+        token: &str,
+        live: &LiveDevice,
+    ) -> Status {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -411,27 +488,24 @@ impl RemoteService {
             if let Err(error) = self.authorized(open, account, token, None).await {
                 return error;
             }
+            // 现场模块权限由控制流持续检查；只撤销维护权时保留普通模块通道。
+            if uses_ssh_permission(&open.service) {
+                if let Some(field) = &live.field {
+                    if let Err(error) = field.check(self, Some(&open.service)).await {
+                        return error;
+                    }
+                }
+            }
         }
     }
-    async fn control(
+    pub(super) async fn receive_control(
         &self,
         id: &str,
         connection: &str,
-        inbound: &mut Streaming<DeviceMessage>,
+        inbound: &mut (impl Stream<Item = Result<DeviceMessage, Status>> + Unpin),
         outbound: &mpsc::Sender<Result<PlatformMessage, Status>>,
         cancel: &CancellationToken,
     ) -> Result<(), Status> {
-        send(
-            outbound,
-            PlatformMessage {
-                payload: Some(platform_message::Payload::Welcome(DeviceWelcome {
-                    connection_id: connection.to_owned(),
-                    heartbeat_interval_seconds: DEVICE_HEARTBEAT_INTERVAL_SECONDS,
-                })),
-            },
-            cancel,
-        )
-        .await?;
         let heartbeat = tokio::time::sleep(DEVICE_HEARTBEAT_TIMEOUT);
         tokio::pin!(heartbeat);
         loop {
@@ -440,8 +514,8 @@ impl RemoteService {
                 _ = cancel.cancelled() => return Err(Status::permission_denied("设备已由管理端断开")),
                 _ = outbound.closed() => return Ok(()),
                 _ = &mut heartbeat => return Err(device_heartbeat_timeout(id)),
-                message = inbound.message() => {
-                    let Some(message) = message? else { return Ok(()) };
+                message = inbound.next() => {
+                    let Some(message) = message.transpose()? else { return Ok(()) };
                     match message.payload {
                         Some(device_message::Payload::Heartbeat(beat)) => {
                             let names = services(beat.services).map_err(Status::invalid_argument)?;
@@ -450,9 +524,8 @@ impl RemoteService {
                             }
                             heartbeat.as_mut().reset(tokio::time::Instant::now() + DEVICE_HEARTBEAT_TIMEOUT);
                             // 控制响应背压不能把设备失联判定拖长到通用写入期限。
-                            tokio::time::timeout_at(heartbeat.deadline(), send(outbound, PlatformMessage {
-                                payload: Some(platform_message::Payload::HeartbeatAck(DeviceHeartbeatAck {})),
-                            }, cancel)).await.map_err(|_| device_heartbeat_timeout(id))??;
+                            tokio::time::timeout_at(heartbeat.deadline(), send(outbound, heartbeat_ack(), cancel))
+                                .await.map_err(|_| device_heartbeat_timeout(id))??;
                         }
                         Some(device_message::Payload::Goodbye(_)) => return Ok(()),
                         Some(device_message::Payload::TunnelFailure(failure)) => {

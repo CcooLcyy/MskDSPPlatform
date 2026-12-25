@@ -6,6 +6,7 @@ use crate::{
 };
 use backup_service_client::BackupServiceClient;
 use device_access_service_client::DeviceAccessServiceClient;
+use field_relay_service_client::FieldRelayServiceClient;
 use remote_access_service_client::RemoteAccessServiceClient;
 use tokio::{
     net::TcpListener,
@@ -18,6 +19,7 @@ use tonic::{
 };
 
 mod backup;
+mod field;
 
 // 纵密维护只随 SSH 权限开放，模块权限既不能看到服务，也不能建链。
 #[tokio::test]
@@ -118,6 +120,7 @@ struct Fixture {
     auth: ClientAuth,
     hub: Hub,
     device: DeviceAccessServiceClient<Channel>,
+    field: FieldRelayServiceClient<Channel>,
     upper: RemoteAccessServiceClient<Channel>,
     backup: BackupServiceClient<Channel>,
     token: String,
@@ -198,6 +201,9 @@ impl Fixture {
                 .add_service(
                     device_access_service_server::DeviceAccessServiceServer::new(service.clone()),
                 )
+                .add_service(field_relay_service_server::FieldRelayServiceServer::new(
+                    service.clone(),
+                ))
                 .add_service(remote_access_service_server::RemoteAccessServiceServer::new(service))
                 .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
                     let _ = stopped.await;
@@ -213,6 +219,9 @@ impl Fixture {
             hub,
             backup: BackupServiceClient::connect(address.clone()).await.unwrap(),
             device: DeviceAccessServiceClient::connect(address.clone())
+                .await
+                .unwrap(),
+            field: FieldRelayServiceClient::connect(address.clone())
                 .await
                 .unwrap(),
             upper: RemoteAccessServiceClient::connect(address).await.unwrap(),

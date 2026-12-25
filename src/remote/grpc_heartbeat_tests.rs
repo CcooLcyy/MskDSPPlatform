@@ -30,14 +30,25 @@ async fn control_session() -> (
     let (outbound, output) = mpsc::channel(1);
     tokio::time::pause();
     let task = tokio::spawn(async move {
-        let result = service
-            .control(
+        let cancel = CancellationToken::new();
+        service
+            .hub
+            .register(
                 "field",
-                "test-connection",
-                &mut inbound,
-                &outbound,
-                &CancellationToken::new(),
+                LiveDevice {
+                    connection_id: "test-connection".into(),
+                    services: vec![],
+                    agent_version: "test".into(),
+                    outbound: outbound.clone(),
+                    cancel: cancel.clone(),
+                    field: None,
+                },
+                welcome("test-connection"),
             )
+            .await
+            .unwrap();
+        let result = service
+            .receive_control("field", "test-connection", &mut inbound, &outbound, &cancel)
             .await;
         (result, tokio::time::Instant::now())
     });
