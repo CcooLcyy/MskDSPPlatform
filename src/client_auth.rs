@@ -10,7 +10,7 @@ use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub struct ClientAuth(Arc<ClientAuthInner>);
+pub struct ClientAuth(Arc<ClientAuthInner>, Option<bool>);
 
 struct ClientAuthInner {
     store: AccountStore,
@@ -51,12 +51,21 @@ pub enum ClientAuthError {
 
 impl ClientAuth {
     pub fn new(store: AccountStore, session_seconds: u64) -> Self {
-        Self(Arc::new(ClientAuthInner {
-            store,
-            session_seconds: session_seconds.max(1),
-            attempts: Mutex::new((Instant::now(), 0)),
-            verification_slots: Arc::new(Semaphore::new(2)),
-        }))
+        Self(
+            Arc::new(ClientAuthInner {
+                store,
+                session_seconds: session_seconds.max(1),
+                attempts: Mutex::new((Instant::now(), 0)),
+                verification_slots: Arc::new(Semaphore::new(2)),
+            }),
+            None,
+        )
+    }
+
+    // 签发入口只由监听器决定，不接受客户端自报协议、端口或转发元数据。
+    // 原业务服务不限制登录入口，两个 Agent 服务仍共享同一套登录限流。
+    pub(crate) fn for_agent_entry(&self, private_entry: bool) -> Self {
+        Self(self.0.clone(), Some(private_entry))
     }
 
     pub async fn login(
@@ -130,6 +139,7 @@ impl ClientAuth {
                 account.auth_version,
                 token_digest(&token),
                 self.0.session_seconds,
+                self.1.unwrap_or(false),
             )
             .await
             .map_err(account_error)?
@@ -163,8 +173,8 @@ impl ClientAuth {
         }
         let digest = token_digest(token);
         let store = &self.0.store;
-        let (account, expires_in) = if refresh {
-            store.refresh_client_session(digest).await
+        let (account, expires_in) = if refresh || self.1.is_some() {
+            store.check_client_session(digest, refresh, self.1).await
         } else {
             store.authenticate_client_session(digest).await
         }
@@ -188,7 +198,7 @@ impl ClientAuth {
     pub async fn logout(&self, token: &str) -> Result<(), ClientAuthError> {
         self.0
             .store
-            .delete_client_session(token_digest(token))
+            .delete_client_session(token_digest(token), self.1)
             .await
             .map_err(account_error)?;
         tracing::info!("上位机登录会话已退出");

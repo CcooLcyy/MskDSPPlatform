@@ -34,6 +34,7 @@ class PlatformProtoTests(unittest.TestCase):
                 protocol.write_text('syntax = "proto3";', encoding="utf-8")
                 protocol.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
                 protocol.with_name("backup.proto").write_text('syntax = "proto3";', encoding="utf-8")
+                protocol.with_name("vertical_credentials.proto").write_text('syntax = "proto3";', encoding="utf-8")
 
             with patch.dict(os.environ, {"PLATFORM_PROTO_READ_TOKEN": "secret-value"}, clear=True), patch.object(module.subprocess, "run", side_effect=run):
                 module.initialize(root)
@@ -54,6 +55,7 @@ class PlatformProtoTests(unittest.TestCase):
             protocol.write_text('syntax = "proto3";', encoding="utf-8")
             protocol.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
             protocol.with_name("backup.proto").write_text('syntax = "proto3";', encoding="utf-8")
+            protocol.with_name("vertical_credentials.proto").write_text('syntax = "proto3";', encoding="utf-8")
             with patch.dict(os.environ, {}, clear=True), patch.object(module.subprocess, "run") as run:
                 module.initialize(root)
             self.assertEqual(run.call_count, 2)
@@ -82,6 +84,9 @@ class PlatformProtoTests(unittest.TestCase):
                 module.initialize(root)
             software.with_name("templates.proto").write_text('syntax = "proto3";', encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "配置备份协议"):
+                module.initialize(root)
+            software.with_name("backup.proto").write_text('syntax = "proto3";', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "纵密凭据协议"):
                 module.initialize(root)
 
 

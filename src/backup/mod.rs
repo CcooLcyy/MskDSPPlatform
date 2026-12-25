@@ -15,6 +15,7 @@ use tonic::{Request, Status};
 use vault::Vault;
 use zeroize::Zeroizing;
 
+pub(crate) mod credentials;
 mod crypto;
 mod db;
 mod grpc;

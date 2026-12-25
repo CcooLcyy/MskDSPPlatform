@@ -19,6 +19,7 @@ use tonic::{
 };
 
 mod backup;
+mod credentials;
 mod field;
 
 // 纵密维护只随 SSH 权限开放，模块权限既不能看到服务，也不能建链。
@@ -115,6 +116,7 @@ async fn vertical_security_ssh_revocation_closes_active_stream() {
 
 struct Fixture {
     _dir: tempfile::TempDir,
+    public_address: String,
     store: DeviceStore,
     accounts: AccountStore,
     auth: ClientAuth,
@@ -213,6 +215,7 @@ impl Fixture {
         });
         Self {
             _dir: dir,
+            public_address: address.clone(),
             store,
             accounts,
             auth,

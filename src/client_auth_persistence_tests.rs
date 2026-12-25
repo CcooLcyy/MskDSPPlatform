@@ -302,6 +302,20 @@ async fn legacy_session_receives_one_reconnect_window_on_upgrade() {
     .unwrap();
     let upgraded = ClientAuth::new(AccountStore::open(path.clone()).await.unwrap(), 28_800);
     assert!(upgraded.authenticate(&login.access_token).await.is_ok());
+    assert!(
+        upgraded
+            .for_agent_entry(true)
+            .refresh_session(&login.access_token)
+            .await
+            .is_err()
+    );
+    assert!(
+        upgraded
+            .for_agent_entry(false)
+            .authenticate(&login.access_token)
+            .await
+            .is_ok()
+    );
 
     db.execute(
         "UPDATE client_sessions_v1 SET last_seen_at=?1",
@@ -313,6 +327,33 @@ async fn legacy_session_receives_one_reconnect_window_on_upgrade() {
         restarted.authenticate(&login.access_token).await,
         Err(ClientAuthError::Unauthorized)
     ));
+}
+
+#[tokio::test]
+async fn secure_login_survives_restart_and_cannot_be_renewed_on_the_public_port() {
+    let (directory, _store, auth) = fixture().await;
+    let login = auth
+        .for_agent_entry(true)
+        .login("persistent-user", "field-password-123")
+        .await
+        .unwrap();
+    let restarted = ClientAuth::new(
+        AccountStore::open(directory.path().join("accounts.sqlite3"))
+            .await
+            .unwrap(),
+        28_800,
+    );
+    let secure = restarted.for_agent_entry(true);
+    let public = restarted.for_agent_entry(false);
+    assert!(secure.refresh_session(&login.access_token).await.is_ok());
+    assert!(public.refresh_session(&login.access_token).await.is_err());
+    assert!(public.authenticate(&login.access_token).await.is_err());
+    // 普通业务接口仍使用同一登录态，不要求单独登录。
+    assert!(restarted.authenticate(&login.access_token).await.is_ok());
+    public.logout(&login.access_token).await.unwrap();
+    assert!(secure.authenticate(&login.access_token).await.is_ok());
+    secure.logout(&login.access_token).await.unwrap();
+    assert!(secure.authenticate(&login.access_token).await.is_err());
 }
 
 // 已有账号库首次启用会话辅助表时，不改变账号库版本或原有账号数据。

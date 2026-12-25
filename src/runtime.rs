@@ -24,6 +24,7 @@ pub struct PlatformRuntime {
 
 impl PlatformRuntime {
     pub async fn new(config: AppConfig) -> Result<Self> {
+        config.server.validate()?;
         config.software.validate()?;
         Ok(Self {
             config,
@@ -180,13 +181,31 @@ impl PlatformRuntime {
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let http_shutdown = shutdown_rx.clone();
+        let private_listener = match self.config.server.vertical_credentials_addr {
+            Some(addr) => Some(
+                TcpListener::bind(addr)
+                    .await
+                    .context("绑定纵密凭据回环地址失败")?,
+            ),
+            None => None,
+        };
+        let private_login = grpc_service.clone();
+        let private_backup = backup.clone();
+        let private_shutdown = shutdown_rx.clone();
+        let private_service = async move {
+            if let Some(listener) = private_listener {
+                serve_vertical(listener, private_login, private_backup, private_shutdown).await?;
+            }
+            Ok::<(), anyhow::Error>(())
+        };
         let http_service = async move {
             axum::serve(http_listener, http_router)
                 .with_graceful_shutdown(wait_for_shutdown(http_shutdown))
                 .await
                 .context("HTTP 服务异常退出")
         };
-        let grpc_service = async move {
+        // 公开端口不注册纵密凭据接口。专用入口独立绑定并共享进程的关闭信号和等待预算。
+        let public_service = async move {
             Server::builder()
                 .add_service(AgentServiceServer::new(grpc_service))
                 .add_service(template_catalog.server())
@@ -204,6 +223,10 @@ impl PlatformRuntime {
                 .serve_with_shutdown(grpc_addr, wait_for_shutdown(shutdown_rx))
                 .await
                 .context("gRPC 服务异常退出")
+        };
+        let grpc_service = async move {
+            tokio::try_join!(public_service, private_service)?;
+            Ok(())
         };
         let mut maintenance = tokio::task::JoinSet::new();
         let cleanup_shutdown = shutdown_tx.subscribe();
@@ -247,6 +270,26 @@ impl PlatformRuntime {
         info!("MskDSPPlatform 基础服务已停止");
         Ok(())
     }
+}
+
+pub(crate) async fn serve_vertical(
+    listener: TcpListener,
+    login: AgentGrpcService,
+    backup: crate::backup::Backup,
+    shutdown: watch::Receiver<bool>,
+) -> Result<()> {
+    let address = listener.local_addr()?;
+    anyhow::ensure!(address.ip().is_loopback(), "纵密凭据入口必须为回环地址");
+    info!(%address, "纵密凭据及独立登录入口已就绪，仅供受信 HTTPS 代理使用");
+    Server::builder()
+        .add_service(AgentServiceServer::new(login.private_entry()))
+        .add_service(backup.credential_server())
+        .serve_with_incoming_shutdown(
+            tokio_stream::wrappers::TcpListenerStream::new(listener),
+            wait_for_shutdown(shutdown),
+        )
+        .await
+        .context("纵密凭据回环服务异常退出")
 }
 
 async fn run_client_session_maintenance(

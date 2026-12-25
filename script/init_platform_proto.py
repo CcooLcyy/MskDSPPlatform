@@ -22,6 +22,8 @@ def initialize(root):
         raise RuntimeError("平台协议子模块缺少点表目录协议，请核对父仓库固定的协议提交")
     if not (root / "platform-proto/platform/v1/backup.proto").is_file():
         raise RuntimeError("平台协议子模块缺少配置备份协议，请核对父仓库固定的协议提交")
+    if not (root / "platform-proto/platform/v1/vertical_credentials.proto").is_file():
+        raise RuntimeError("平台协议子模块缺少纵密凭据协议，请核对父仓库固定的协议提交")
 
 
 if __name__ == "__main__":

@@ -160,6 +160,11 @@ impl Vault {
             .to_vec()
     }
 
+    pub(super) fn credential_keys(&self) -> Result<super::credentials::Keys, Status> {
+        self.verify_key()?;
+        super::credentials::Keys::derive(&self.master[..])
+    }
+
     // 运行期间外管挂载丢失或被替换，也不能继续写入下次启动无法解开的版本。
     fn verify_key(&self) -> Result<(), Status> {
         let mut key = Zeroizing::new([0; 32]);

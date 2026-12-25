@@ -16,7 +16,21 @@ pub struct AppConfig {
 pub struct ServerConfig {
     pub http_addr: SocketAddr,
     pub grpc_addr: SocketAddr,
+    pub vertical_credentials_addr: Option<SocketAddr>,
     pub shutdown_timeout_seconds: u64,
+}
+
+impl ServerConfig {
+    pub fn validate(&self) -> Result<()> {
+        if let Some(addr) = self.vertical_credentials_addr {
+            if !addr.ip().is_loopback()
+                || [0, self.http_addr.port(), self.grpc_addr.port()].contains(&addr.port())
+            {
+                anyhow::bail!("纵密凭据只能使用独立的本机回环端口");
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,6 +152,7 @@ impl Default for ServerConfig {
             grpc_addr: "127.0.0.1:50000"
                 .parse()
                 .expect("valid default gRPC address"),
+            vertical_credentials_addr: None,
             shutdown_timeout_seconds: 10,
         }
     }
@@ -166,6 +181,7 @@ impl AppConfig {
         if let Ok(address) = env::var("MSKDSP_PLATFORM_HTTP_ADDR") {
             config.server.http_addr = address.parse().context("子进程 HTTP 地址格式不正确")?;
         }
+        config.server.validate()?;
         config.software.validate()?;
         Ok(config)
     }
@@ -191,6 +207,7 @@ mod software_tests {
     #[test]
     fn old_configuration_keeps_software_publication_disabled() {
         let config: AppConfig = toml::from_str("[server]\nhttp_addr='127.0.0.1:8080'\n").unwrap();
+        assert!(config.server.vertical_credentials_addr.is_none());
         assert!(config.software.public_base_url.is_empty());
         assert!(config.software.publisher_token_sha256.is_empty());
         assert!(config.software.ci_upload_token_sha256.is_empty());
@@ -214,6 +231,29 @@ mod software_tests {
                 .is_empty()
         );
         config.software.validate().unwrap();
+    }
+
+    #[tokio::test]
+    async fn credential_listener_only_accepts_a_separate_loopback_port() {
+        for (address, allowed) in [
+            ("127.0.0.1:50002", true),
+            ("[::1]:50002", true),
+            ("127.0.0.1:0", false),
+            ("127.0.0.1:50000", false),
+            ("127.0.0.1:8080", false),
+            ("0.0.0.0:50002", false),
+            ("[::]:50002", false),
+            ("192.0.2.1:50002", false),
+        ] {
+            let config: AppConfig = toml::from_str(&format!(
+                "[server]\nvertical_credentials_addr='{address}'\n"
+            ))
+            .unwrap();
+            assert_eq!(
+                crate::runtime::PlatformRuntime::new(config).await.is_ok(),
+                allowed
+            );
+        }
     }
 
     // 下载地址拒绝凭据、查询、片段和非 HTTP 协议，避免生成歧义或泄密清单。

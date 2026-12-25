@@ -15,7 +15,7 @@ async fn deletion_is_revision_guarded_persistent_and_removes_owned_sessions() {
     let other = store.create(account("keep-user")).await.unwrap();
     for (record, token) in [(&created, "a".repeat(64)), (&other, "b".repeat(64))] {
         store
-            .create_client_session(&record.id, record.auth_version, token, 3600)
+            .create_client_session(&record.id, record.auth_version, token, 3600, false)
             .await
             .unwrap();
     }
@@ -67,7 +67,13 @@ async fn deletion_rolls_back_account_and_sessions_when_storage_fails() {
     let (directory, store) = fixture().await;
     let created = store.create(account("delete-user")).await.unwrap();
     store
-        .create_client_session(&created.id, created.auth_version, "a".repeat(64), 3600)
+        .create_client_session(
+            &created.id,
+            created.auth_version,
+            "a".repeat(64),
+            3600,
+            false,
+        )
         .await
         .unwrap();
     let connection = Connection::open(directory.path().join("accounts/accounts.sqlite3")).unwrap();

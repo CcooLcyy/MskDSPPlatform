@@ -80,13 +80,16 @@ pub(super) fn initialize(
             .map_err(unavailable)?;
         }
     }
+    super::credentials::initialize(&tx)?;
     let key_sql = "SELECT verifier FROM config_backup_key WHERE id=1";
     let expected: Option<Vec<u8>> = tx
         .query_row(key_sql, [], |r| r.get(0))
         .optional()
         .map_err(unavailable)?;
     let any_sql = "SELECT EXISTS(SELECT 1 FROM config_backups)
-                          OR EXISTS(SELECT 1 FROM device_backup_ids)";
+                          OR EXISTS(SELECT 1 FROM device_backup_ids)
+                          OR EXISTS(SELECT 1 FROM vertical_credentials)
+                          OR EXISTS(SELECT 1 FROM vertical_receipts)";
     let existing = tx.query_row(any_sql, [], |r| r.get::<_, bool>(0));
     let existing = existing.map_err(unavailable)?;
     if existing && (expected.is_none() || !root.join("backups").is_dir()) {

@@ -1,6 +1,8 @@
 [server]
 http_addr = "127.0.0.1:8080"
 grpc_addr = "127.0.0.1:50000"
+# 仅在同一网络命名空间已部署受信 TLS 反向代理后启用，详见 docs/纵密凭据托管.md。
+# vertical_credentials_addr = "127.0.0.1:50002"
 shutdown_timeout_seconds = 10
 
 [runtime]

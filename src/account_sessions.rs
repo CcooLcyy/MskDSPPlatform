@@ -40,7 +40,23 @@ pub(super) fn initialize(connection: &mut Connection) -> Result<(), AccountError
             )
             .map_err(storage_error)?;
     }
-    transaction.prepare("SELECT token_hash,account_id,auth_version,issued_at,expires_at,last_seen_at FROM client_sessions_v1 LIMIT 0").map_err(storage_error)?;
+    // 旧会话按原公开入口处理。只在登录事务写入，复查和心跳不改变签发入口。
+    let has_private_entry: bool = transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('client_sessions_v1') WHERE name='private_entry')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    if !has_private_entry {
+        transaction
+            .execute(
+                "ALTER TABLE client_sessions_v1 ADD COLUMN private_entry INTEGER NOT NULL DEFAULT 0 CHECK(private_entry IN (0,1))",
+                [],
+            )
+            .map_err(storage_error)?;
+    }
+    transaction.prepare("SELECT token_hash,account_id,auth_version,issued_at,expires_at,last_seen_at,private_entry FROM client_sessions_v1 LIMIT 0").map_err(storage_error)?;
     // 旧版会话缺少心跳时间，升级后给一次重连窗口。之后重启保留原时间。
     transaction
         .execute(
@@ -61,6 +77,7 @@ impl AccountStore {
         auth_version: i64,
         token_hash: String,
         session_seconds: u64,
+        private_entry: bool,
     ) -> Result<Option<AccountRecord>, AccountError> {
         let account_id = account_id.to_owned();
         self.blocking(move |connection| {
@@ -81,8 +98,8 @@ impl AccountStore {
             }
             let duration = i64::try_from(session_seconds).unwrap_or(i64::MAX).saturating_mul(1000);
             transaction.execute(
-                "INSERT INTO client_sessions_v1(token_hash,account_id,auth_version,issued_at,expires_at,last_seen_at) VALUES (?1,?2,?3,?4,?5,?4)",
-                params![token_hash, account_id, auth_version, now, now.saturating_add(duration)]
+                "INSERT INTO client_sessions_v1(token_hash,account_id,auth_version,issued_at,expires_at,last_seen_at,private_entry) VALUES (?1,?2,?3,?4,?5,?4,?6)",
+                params![token_hash, account_id, auth_version, now, now.saturating_add(duration),private_entry]
             ).map_err(storage_error)?;
             transaction.execute("UPDATE accounts SET last_login_at=?1 WHERE id=?2", params![now, account_id]).map_err(storage_error)?;
             let account = get_record(&transaction, &account_id)?;
@@ -95,20 +112,14 @@ impl AccountStore {
         &self,
         token_hash: String,
     ) -> Result<(AccountRecord, u64), AccountError> {
-        self.check_client_session(token_hash, false).await
+        self.check_client_session(token_hash, false, None).await
     }
 
-    pub(crate) async fn refresh_client_session(
-        &self,
-        token_hash: String,
-    ) -> Result<(AccountRecord, u64), AccountError> {
-        self.check_client_session(token_hash, true).await
-    }
-
-    async fn check_client_session(
+    pub(crate) async fn check_client_session(
         &self,
         token_hash: String,
         refresh: bool,
+        private_entry: Option<bool>,
     ) -> Result<(AccountRecord, u64), AccountError> {
         self.blocking(move |connection| {
             let behavior = if refresh {
@@ -118,8 +129,9 @@ impl AccountStore {
             };
             let transaction = connection.transaction_with_behavior(behavior).map_err(storage_error)?;
             let entry: Option<(String, i64, i64, i64)> = transaction.query_row(
-                "SELECT account_id,auth_version,expires_at,last_seen_at FROM client_sessions_v1 WHERE token_hash=?1",
-                [&token_hash], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                "SELECT account_id,auth_version,expires_at,last_seen_at FROM client_sessions_v1 WHERE token_hash=?1
+                     AND (?2 IS NULL OR private_entry=?2)",
+                params![token_hash, private_entry], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             ).optional().map_err(storage_error)?;
             let (account_id, auth_version, expires_at, last_seen_at) = entry.ok_or(AccountError::Unauthorized)?;
             let account = match get_record(&transaction, &account_id) {
@@ -152,12 +164,13 @@ impl AccountStore {
     pub(crate) async fn delete_client_session(
         &self,
         token_hash: String,
+        private_entry: Option<bool>,
     ) -> Result<(), AccountError> {
         self.blocking(move |connection| {
             connection
                 .execute(
-                    "DELETE FROM client_sessions_v1 WHERE token_hash=?1",
-                    [token_hash],
+                    "DELETE FROM client_sessions_v1 WHERE token_hash=?1 AND (?2 IS NULL OR private_entry=?2)",
+                    params![token_hash,private_entry],
                 )
                 .map_err(storage_error)?;
             Ok(())

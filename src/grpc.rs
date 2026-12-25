@@ -58,8 +58,13 @@ impl AgentGrpcService {
         Self {
             sessions,
             protocol_version,
-            client_auth,
+            client_auth: client_auth.for_agent_entry(false),
         }
+    }
+
+    pub(crate) fn private_entry(mut self) -> Self {
+        self.client_auth = self.client_auth.for_agent_entry(true);
+        self
     }
 }
 
